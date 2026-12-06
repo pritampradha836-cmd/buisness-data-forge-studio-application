@@ -10,6 +10,7 @@ import type {
 import { computeTableAnalytics, generateId } from './analytics';
 import {
   trainAnomalyIsolation,
+  trainGradientBoostedTrees,
   trainKMeansClustering,
   trainLinearRegression,
   trainNeuralNetworkMLP,
@@ -128,13 +129,16 @@ export function trainAutomaticMLModel(
   }
 
   const algo = options.algorithm;
-  const isSupervised = algo === 'linear_regression' || algo === 'neural_network_mlp';
+  const isSupervised =
+    algo === 'linear_regression' ||
+    algo === 'gradient_boosted_trees' ||
+    algo === 'neural_network_mlp';
 
   if (isSupervised) {
     const optimal = selectOptimalRegressionColumns(table, options.targetColumn);
     if (!optimal) {
       throw new Error(
-        `Table "${table.name}" needs at least 2 numeric columns for supervised regression/MLP.`
+        `Table "${table.name}" needs at least 2 numeric columns for supervised regression, GBDT, or MLP.`
       );
     }
     const target = optimal.target;
@@ -148,6 +152,15 @@ export function trainAutomaticMLModel(
       return {
         model,
         summary: `Trained OLS Regression on "${target}" · Test R² = ${model.metrics.r2}, RMSE = ${model.metrics.rmse}`,
+      };
+    } else if (algo === 'gradient_boosted_trees') {
+      const model = trainGradientBoostedTrees(table, features, target, {
+        estimators: 45,
+        learningRate: 0.12,
+      });
+      return {
+        model,
+        summary: `Trained Gradient Boosted Trees on "${target}" · Test R² = ${model.metrics.r2}, RMSE = ${model.metrics.rmse}`,
       };
     } else {
       const model = trainNeuralNetworkMLP(table, features, target, {

@@ -5,6 +5,9 @@ import type {
   WorkflowExecutionLog,
   CandidateProfile,
   ChatSession,
+  UserBusinessProfile,
+  BusinessIntegration,
+  SavedDashboardConfig,
 } from '../types/data';
 
 const DB_NAME = 'dataforge_studio_v1';
@@ -18,6 +21,10 @@ export interface WorkspaceSnapshot {
   workflowLogs: WorkflowExecutionLog[];
   candidateProfile: CandidateProfile;
   chatSessions: ChatSession[];
+  userProfiles: UserBusinessProfile[];
+  activeProfileId: string;
+  businessIntegrations: BusinessIntegration[];
+  savedDashboards: SavedDashboardConfig[];
 }
 
 export const EMPTY_CANDIDATE_PROFILE: CandidateProfile = {
@@ -74,14 +81,35 @@ async function idbSet<T>(key: string, value: T): Promise<void> {
 }
 
 export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
-  const [tables, models, workflows, workflowLogs, candidateProfile, chatSessions] = await Promise.all([
+  const [
+    tables,
+    models,
+    workflows,
+    workflowLogs,
+    candidateProfile,
+    chatSessions,
+    userProfiles,
+    activeProfileId,
+    businessIntegrations,
+    savedDashboards,
+  ] = await Promise.all([
     idbGet<UserTable[]>('tables'),
     idbGet<TrainedMLModel[]>('models'),
     idbGet<WorkflowRule[]>('workflows'),
     idbGet<WorkflowExecutionLog[]>('workflowLogs'),
     idbGet<CandidateProfile>('candidateProfile'),
     idbGet<ChatSession[]>('chatSessions'),
+    idbGet<UserBusinessProfile[]>('userProfiles'),
+    idbGet<string>('activeProfileId'),
+    idbGet<BusinessIntegration[]>('businessIntegrations'),
+    idbGet<SavedDashboardConfig[]>('savedDashboards'),
   ]);
+
+  const safeProfiles = Array.isArray(userProfiles) ? userProfiles : [];
+  const safeActiveProfileId =
+    typeof activeProfileId === 'string' && safeProfiles.some((p) => p.id === activeProfileId)
+      ? activeProfileId
+      : safeProfiles[0]?.id ?? '';
 
   return {
     tables: Array.isArray(tables) ? tables : [],
@@ -90,6 +118,10 @@ export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
     workflowLogs: Array.isArray(workflowLogs) ? workflowLogs : [],
     candidateProfile: candidateProfile ?? { ...EMPTY_CANDIDATE_PROFILE },
     chatSessions: Array.isArray(chatSessions) ? chatSessions : [],
+    userProfiles: safeProfiles,
+    activeProfileId: safeActiveProfileId,
+    businessIntegrations: Array.isArray(businessIntegrations) ? businessIntegrations : [],
+    savedDashboards: Array.isArray(savedDashboards) ? savedDashboards : [],
   };
 }
 
@@ -117,6 +149,22 @@ export async function saveChatSessions(sessions: ChatSession[]): Promise<void> {
   await idbSet('chatSessions', sessions.slice(0, 30));
 }
 
+export async function saveUserProfiles(profiles: UserBusinessProfile[]): Promise<void> {
+  await idbSet('userProfiles', profiles);
+}
+
+export async function saveActiveProfileId(profileId: string): Promise<void> {
+  await idbSet('activeProfileId', profileId);
+}
+
+export async function saveBusinessIntegrations(integrations: BusinessIntegration[]): Promise<void> {
+  await idbSet('businessIntegrations', integrations);
+}
+
+export async function saveSavedDashboards(dashboards: SavedDashboardConfig[]): Promise<void> {
+  await idbSet('savedDashboards', dashboards);
+}
+
 export async function clearAllWorkspaceData(): Promise<void> {
   await Promise.all([
     idbSet('tables', []),
@@ -124,5 +172,7 @@ export async function clearAllWorkspaceData(): Promise<void> {
     idbSet('workflows', []),
     idbSet('workflowLogs', []),
     idbSet('chatSessions', []),
+    idbSet('businessIntegrations', []),
+    idbSet('savedDashboards', []),
   ]);
 }

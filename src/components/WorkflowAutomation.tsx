@@ -15,6 +15,7 @@ import {
 } from 'recharts';
 import { Play, Plus, Trash2, Power, Upload, AlertCircle, Search, X } from 'lucide-react';
 import type {
+  BusinessIntegration,
   UserTable,
   WorkflowActionType,
   WorkflowExecutionLog,
@@ -28,6 +29,7 @@ interface WorkflowAutomationProps {
   workflows: WorkflowRule[];
   logs: WorkflowExecutionLog[];
   runningWorkflowId: string | null;
+  savedIntegrations?: BusinessIntegration[];
   onCreateWorkflow: (rule: WorkflowRule) => void;
   onToggleWorkflow: (id: string) => void;
   onDeleteWorkflow: (id: string) => void;
@@ -55,6 +57,7 @@ export const WorkflowAutomation: React.FC<WorkflowAutomationProps> = ({
   workflows,
   logs,
   runningWorkflowId,
+  savedIntegrations = [],
   onCreateWorkflow,
   onToggleWorkflow,
   onDeleteWorkflow,
@@ -813,10 +816,34 @@ export const WorkflowAutomation: React.FC<WorkflowAutomationProps> = ({
         </div>
 
         {selectedActions.includes('outbound_webhook') && (
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
               HTTPS Webhook Destination
             </label>
+            {savedIntegrations.some(
+              (b) => b.enabled && b.direction !== 'inbound_api' && b.endpointUrl.startsWith('https://')
+            ) && (
+              <select
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) setWebhookUrl(e.target.value);
+                }}
+                aria-label="Fill webhook from linked business integration"
+                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200"
+              >
+                <option value="">Fill from linked Business Integration...</option>
+                {savedIntegrations
+                  .filter(
+                    (b) =>
+                      b.enabled && b.direction !== 'inbound_api' && b.endpointUrl.startsWith('https://')
+                  )
+                  .map((b) => (
+                    <option key={b.id} value={b.endpointUrl}>
+                      {b.name} ({b.provider})
+                    </option>
+                  ))}
+              </select>
+            )}
             <input
               type="url"
               value={webhookUrl}

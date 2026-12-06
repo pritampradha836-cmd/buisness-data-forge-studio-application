@@ -1,8 +1,10 @@
 import type {
   AgentBotPersonaId,
   AgentThinkingDepth,
+  BusinessIntegration,
   ChatSession,
   TrainedMLModel,
+  UserBusinessProfile,
   UserTable,
   WorkflowRule,
 } from '../types/data';
@@ -97,9 +99,44 @@ export function buildWorkspaceSnapshotForAgent(
   tables: UserTable[],
   activeTable: UserTable | null,
   models: TrainedMLModel[],
-  workflows: WorkflowRule[]
+  workflows: WorkflowRule[],
+  activeProfile?: UserBusinessProfile | null,
+  businessIntegrations: BusinessIntegration[] = [],
+  realTimeSummary?: {
+    streamConnected: boolean;
+    totalStreamBatches: number;
+    totalStreamRecords: number;
+    championModelName: string | null;
+    latestDriftScore: number | null;
+  }
 ) {
   return {
+    userProfile: activeProfile
+      ? {
+          id: activeProfile.id,
+          fullName: activeProfile.fullName,
+          roleTitle: activeProfile.roleTitle,
+          organization: activeProfile.organization,
+          industry: activeProfile.industry,
+          companySize: activeProfile.companySize,
+          location: activeProfile.location,
+          bio: activeProfile.bio,
+          linkedTableIds: activeProfile.linkedTableIds,
+          customInputs: activeProfile.customInputs.slice(0, 20),
+          objectives: activeProfile.objectives.slice(0, 15),
+        }
+      : null,
+    businessIntegrations: businessIntegrations.slice(0, 20).map((b) => ({
+      id: b.id,
+      name: b.name,
+      provider: b.provider,
+      direction: b.direction,
+      linkedTableId: b.linkedTableId ?? null,
+      eventTrigger: b.eventTrigger,
+      enabled: b.enabled,
+      deliveryCount: b.deliveryCount,
+    })),
+    bigDataRealtime: realTimeSummary ?? null,
     tables: tables.slice(0, 25).map((t) => ({
       id: t.id,
       name: t.name,

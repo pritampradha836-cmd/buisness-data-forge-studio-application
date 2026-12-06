@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Copy, Check, Send, Download, AlertCircle, Globe, Terminal } from 'lucide-react';
-import type { IngestEventLog, UserTable } from '../types/data';
+import type { BusinessIntegration, IngestEventLog, UserTable } from '../types/data';
 import { downloadTextFile, exportTableToCsv, exportTableToSqlDdl } from '../lib/analytics';
 
 interface IntegrationsHubProps {
@@ -8,6 +8,9 @@ interface IntegrationsHubProps {
   activeTable: UserTable | null;
   sseConnected: boolean;
   ingestEvents: IngestEventLog[];
+  savedIntegrations?: BusinessIntegration[];
+  activeProfileName?: string;
+  onOpenProfileHub?: () => void;
 }
 
 export const IntegrationsHub: React.FC<IntegrationsHubProps> = ({
@@ -15,6 +18,9 @@ export const IntegrationsHub: React.FC<IntegrationsHubProps> = ({
   activeTable,
   sseConnected,
   ingestEvents,
+  savedIntegrations = [],
+  activeProfileName,
+  onOpenProfileHub,
 }) => {
   const [selectedTableId, setSelectedTableId] = useState<string>(activeTable?.id ?? '');
   const [customTableSlug, setCustomTableSlug] = useState('live_business_stream');
@@ -334,14 +340,48 @@ print(response.json())`;
             className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4"
           >
             <div>
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                <Globe className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                Outbound HTTPS Webhook Connector
-              </h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <Globe className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  Outbound HTTPS Webhook Connector
+                </h3>
+                {onOpenProfileHub && (
+                  <button
+                    type="button"
+                    onClick={onOpenProfileHub}
+                    className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
+                  >
+                    Manage in User Profile
+                  </button>
+                )}
+              </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 Push workspace alerts or table summaries to Slack, Microsoft Teams, Zapier, Make, or custom HTTPS services.
               </p>
             </div>
+            {savedIntegrations.filter((i) => i.direction !== 'inbound_api').length > 0 && (
+              <div className="space-y-1">
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">
+                  Saved Integrations{activeProfileName ? ` (${activeProfileName})` : ''}
+                </label>
+                <select
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) setOutboundUrl(e.target.value);
+                  }}
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                >
+                  <option value="">Select a profile-linked webhook...</option>
+                  {savedIntegrations
+                    .filter((i) => i.direction !== 'inbound_api')
+                    .map((i) => (
+                      <option key={i.id} value={i.endpointUrl}>
+                        {i.name} ({i.provider})
+                      </option>
+                    ))}
+                </select>
+              </div>
+            )}
             <div className="flex gap-2">
               <input
                 type="url"

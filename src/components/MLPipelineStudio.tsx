@@ -20,6 +20,7 @@ import { computeTableAnalytics } from '../lib/analytics';
 import {
   runModelInference,
   trainAnomalyIsolation,
+  trainGradientBoostedTrees,
   trainKMeansClustering,
   trainLinearRegression,
   trainNeuralNetworkMLP,
@@ -77,7 +78,10 @@ export const MLPipelineStudio: React.FC<MLPipelineStudioProps> = ({
 
   const effectiveFeatures = useMemo(() => {
     const valid = selectedFeatures.filter((f) => numericCols.includes(f));
-    const isSupervised = algorithm === 'linear_regression' || algorithm === 'neural_network_mlp';
+    const isSupervised =
+      algorithm === 'linear_regression' ||
+      algorithm === 'gradient_boosted_trees' ||
+      algorithm === 'neural_network_mlp';
     const cleaned = isSupervised ? valid.filter((f) => f !== effectiveTarget) : valid;
     if (cleaned.length > 0) return cleaned;
     if (isSupervised) return numericCols.filter((c) => c !== effectiveTarget).slice(0, 5);
@@ -133,7 +137,10 @@ export const MLPipelineStudio: React.FC<MLPipelineStudioProps> = ({
     );
   }
 
-  const isSupervised = algorithm === 'linear_regression' || algorithm === 'neural_network_mlp';
+  const isSupervised =
+    algorithm === 'linear_regression' ||
+    algorithm === 'gradient_boosted_trees' ||
+    algorithm === 'neural_network_mlp';
 
   const toggleFeature = (col: string) => {
     setSelectedFeatures((prev) => {
@@ -153,6 +160,12 @@ export const MLPipelineStudio: React.FC<MLPipelineStudioProps> = ({
       if (algorithm === 'linear_regression') {
         if (!effectiveTarget) throw new Error('Select a numeric target column.');
         trained = trainLinearRegression(activeTable, effectiveFeatures, effectiveTarget);
+      } else if (algorithm === 'gradient_boosted_trees') {
+        if (!effectiveTarget) throw new Error('Select a numeric target column.');
+        trained = trainGradientBoostedTrees(activeTable, effectiveFeatures, effectiveTarget, {
+          estimators: 45,
+          learningRate: 0.12,
+        });
       } else if (algorithm === 'neural_network_mlp') {
         if (!effectiveTarget) throw new Error('Select a numeric target column.');
         trained = trainNeuralNetworkMLP(activeTable, effectiveFeatures, effectiveTarget, {
@@ -256,6 +269,7 @@ export const MLPipelineStudio: React.FC<MLPipelineStudioProps> = ({
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               >
                 <option value="neural_network_mlp">Deep Learning: Multi-Layer Perceptron (MLP)</option>
+                <option value="gradient_boosted_trees">Ensemble ML: Gradient Boosted Trees (GBDT)</option>
                 <option value="linear_regression">Supervised: Multiple Linear Regression (OLS)</option>
                 <option value="kmeans_clustering">Unsupervised: K-Means++ Clustering</option>
                 <option value="anomaly_isolation">Statistical: Multivariate Anomaly Detection</option>

@@ -61,7 +61,12 @@ export interface TableAnalyticsSummary {
   }[];
 }
 
-export type MLAlgorithm = 'linear_regression' | 'neural_network_mlp' | 'kmeans_clustering' | 'anomaly_isolation';
+export type MLAlgorithm =
+  | 'linear_regression'
+  | 'gradient_boosted_trees'
+  | 'neural_network_mlp'
+  | 'kmeans_clustering'
+  | 'anomaly_isolation';
 
 export interface TrainedMLModel {
   id: string;
@@ -94,7 +99,7 @@ export interface TrainedMLModel {
   anomalyRecords?: { rowId: string; score: number; record: Record<string, CellValue> }[];
   // Serialized weights for real-time user inference
   inferenceArtifact?: {
-    type: 'linear' | 'mlp' | 'kmeans';
+    type: 'linear' | 'mlp' | 'kmeans' | 'gbdt';
     means: number[];
     stds: number[];
     targetMean?: number;
@@ -104,6 +109,14 @@ export interface TrainedMLModel {
     linearBias?: number;
     mlpLayers?: { weights: number[][]; biases: number[] }[];
     centroids?: number[][];
+    gbdtBase?: number;
+    gbdtLearningRate?: number;
+    gbdtStumps?: {
+      featureIndex: number;
+      threshold: number;
+      leftValue: number;
+      rightValue: number;
+    }[];
   };
   aiAdvice?: string;
 }
@@ -178,7 +191,8 @@ export interface AgentClientAction {
     | 'navigate'
     | 'train_ml_pipeline'
     | 'clean_table_data'
-    | 'run_full_autopilot';
+    | 'run_full_autopilot'
+    | 'run_automl_benchmark';
   label: string;
   summary: string;
   applied?: boolean;
@@ -276,8 +290,184 @@ export interface CandidateProfile {
   summary: string;
 }
 
+export interface UserCustomInput {
+  id: string;
+  label: string;
+  value: string;
+  unit?: string;
+  category: 'financial' | 'operational' | 'technical' | 'marketing' | 'general';
+}
+
+export interface UserBusinessObjective {
+  id: string;
+  title: string;
+  targetMetric: string;
+  targetValue: string;
+  linkedTableId?: string;
+  status: 'active' | 'achieved' | 'paused';
+}
+
+export type BusinessIntegrationProvider =
+  | 'google_cloud'
+  | 'microsoft_azure'
+  | 'oracle_cloud'
+  | 'jpmorgan'
+  | 'blackrock'
+  | 'accenture'
+  | 'cognizant'
+  | 'infosys'
+  | 'capgemini'
+  | 'aws'
+  | 'sap'
+  | 'snowflake'
+  | 'slack'
+  | 'shopify'
+  | 'stripe'
+  | 'salesforce'
+  | 'hubspot'
+  | 'zapier'
+  | 'notion'
+  | 'jira'
+  | 'custom_webhook'
+  | 'rest_ingest';
+
+export type BusinessIntegrationDirection = 'outbound_webhook' | 'inbound_api' | 'bidirectional';
+
+export interface BusinessIntegration {
+  id: string;
+  profileId: string;
+  name: string;
+  provider: BusinessIntegrationProvider;
+  direction: BusinessIntegrationDirection;
+  endpointUrl: string;
+  linkedTableId?: string;
+  eventTrigger: 'manual' | 'on_ingest' | 'anomaly_detected' | 'workflow_complete';
+  enabled: boolean;
+  customHeaders: { key: string; value: string }[];
+  notes: string;
+  lastTestedAt?: string;
+  lastStatusCode?: number;
+  lastDeliveryOk?: boolean;
+  deliveryCount: number;
+  createdAt: string;
+}
+
+export interface UserBusinessProfile {
+  id: string;
+  fullName: string;
+  roleTitle: string;
+  email: string;
+  phone: string;
+  location: string;
+  organization: string;
+  industry: string;
+  companySize: string;
+  websiteUrl: string;
+  githubUrl: string;
+  linkedinUrl: string;
+  bio: string;
+  linkedTableIds: string[];
+  customInputs: UserCustomInput[];
+  objectives: UserBusinessObjective[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BigDataPartitionMetric {
+  partitionId: number;
+  label: string;
+  rowCount: number;
+  estimatedBytes: number;
+  nullCells: number;
+  sharePct: number;
+}
+
+export interface BigDataTableProfile {
+  tableId: string;
+  tableName: string;
+  totalRows: number;
+  totalColumns: number;
+  totalCells: number;
+  estimatedBytes: number;
+  avgRowBytes: number;
+  partitionKey: string;
+  partitionCount: number;
+  skewRatio: number;
+  partitions: BigDataPartitionMetric[];
+  columnCompressionEstimate: {
+    column: string;
+    type: ColumnType;
+    cardinality: number;
+    cardinalityRatio: number;
+    recommendedEncoding: 'Dictionary' | 'Delta / Bit-Pack' | 'Run-Length' | 'Plain UTF-8';
+  }[];
+}
+
+export interface RealTimeScoreEvent {
+  id: string;
+  timestamp: string;
+  tableId: string;
+  tableName: string;
+  source: string;
+  recordCount: number;
+  modelName?: string;
+  predictionSummary?: string;
+  anomalyCount: number;
+  driftScore: number;
+  autoDispatchedIntegrations: string[];
+  latencyMs: number;
+}
+
+export interface AutoMLBenchmarkEntry {
+  model: TrainedMLModel;
+  trainMs: number;
+  primaryScoreLabel: string;
+  primaryScoreValue: number;
+}
+
+export type DashboardTemplateId =
+  | 'executive_kpi'
+  | 'financial_risk'
+  | 'cloud_enterprise_ops'
+  | 'commerce_growth'
+  | 'consulting_delivery'
+  | 'statistical_explorer';
+
+export type DashboardChartType = 'bar' | 'line' | 'area' | 'composed' | 'scatter' | 'pie';
+export type DashboardAggregation = 'sum' | 'avg' | 'count' | 'max' | 'min';
+export type DashboardPaletteId = 'blue' | 'emerald' | 'slate' | 'amber';
+
+export interface SavedDashboardConfig {
+  id: string;
+  name: string;
+  description: string;
+  templateId: DashboardTemplateId;
+  tableId?: string;
+  groupByColumn?: string;
+  primaryMetric?: string;
+  secondaryMetric?: string;
+  aggregation: DashboardAggregation;
+  chartType: DashboardChartType;
+  palette: DashboardPaletteId;
+  topN: number;
+  searchQuery: string;
+  filterColumn?: string;
+  filterValue?: string;
+  numericFilterColumn?: string;
+  numericMin?: string;
+  numericMax?: string;
+  excludeAnomalies: boolean;
+  showGridlines: boolean;
+  showDataTable: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type ActiveSection =
   | 'overview'
+  | 'analysis'
+  | 'profile'
+  | 'big-data'
   | 'industries'
   | 'database'
   | 'ml-pipelines'

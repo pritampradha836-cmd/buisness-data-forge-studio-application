@@ -3,6 +3,7 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import http from 'http';
 import dns from 'dns/promises';
 import net from 'net';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
@@ -354,6 +355,75 @@ async function startServer() {
     });
   });
 
+  // --- High-Throughput Big Data Batch / Stream Ingestion Endpoint (up to 2,500 records/batch) ---
+  app.post('/api/bigdata/stream-ingest/:tableId', (req: Request, res: Response) => {
+    const startedAt = Date.now();
+    const rawTableId = String(req.params.tableId || '');
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(rawTableId)) {
+      res.status(400).json({ error: 'Invalid tableId format. Use alphanumeric, hyphen, or underscore.' });
+      return;
+    }
+
+    const body = req.body;
+    const sourceHeader = String(
+      req.headers['x-data-source'] || body?.source || 'Big Data Stream Producer'
+    ).slice(0, 80);
+    const rawItems: unknown[] = Array.isArray(body)
+      ? body
+      : body && Array.isArray(body.records)
+        ? body.records
+        : body && typeof body === 'object'
+          ? [body]
+          : [];
+
+    if (rawItems.length === 0) {
+      res.status(400).json({ error: 'Provide a non-empty records array or JSON object.' });
+      return;
+    }
+    if (rawItems.length > 2500) {
+      res.status(413).json({ error: 'Maximum 2,500 records per Big Data stream batch.' });
+      return;
+    }
+
+    const sanitized = rawItems
+      .map((item) => sanitizeRecord(item))
+      .filter((item): item is Record<string, string | number | boolean | null> => item !== null);
+
+    if (sanitized.length === 0) {
+      res.status(400).json({ error: 'No valid record fields found in batch payload.' });
+      return;
+    }
+
+    const batch: IngestedBatch = {
+      id: `bd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      tableId: rawTableId,
+      source: sourceHeader,
+      receivedAt: new Date().toISOString(),
+      records: sanitized,
+    };
+
+    if (sseClients.size > 0) {
+      broadcastSseEvent('ingest', batch);
+    } else {
+      const existing = pendingIngestBatches.get(rawTableId) || [];
+      existing.push(batch);
+      if (existing.length > 25) existing.shift();
+      pendingIngestBatches.set(rawTableId, existing);
+    }
+
+    const durationMs = Math.max(1, Date.now() - startedAt);
+    res.status(201).json({
+      accepted: true,
+      batchId: batch.id,
+      tableId: rawTableId,
+      source: batch.source,
+      recordCount: sanitized.length,
+      durationMs,
+      throughputRecPerSec: Math.round((sanitized.length / durationMs) * 1000),
+      receivedAt: batch.receivedAt,
+    });
+  });
+
   // --- SSRF-Protected Outbound Webhook Trigger ---
   app.post('/api/integrations/webhook-push', async (req: Request, res: Response) => {
     const { url, payload, headers } = req.body || {};
@@ -624,14 +694,14 @@ async function startServer() {
     {
       name: 'navigate_workspace_view',
       description:
-        'Navigate the user interface to a specific DataForge Studio module (overview, industries, database, ml-pipelines, ai-studio, workflows, integrations).',
+        'Navigate the user interface to a specific DataForge Studio module (overview, analysis, profile, big-data, industries, database, ml-pipelines, ai-studio, workflows, integrations).',
       parameters: {
         type: Type.OBJECT,
         properties: {
           section: {
             type: Type.STRING,
             description:
-              'Target section: overview, industries, database, ml-pipelines, ai-studio, workflows, or integrations.',
+              'Target section: overview, analysis, profile, big-data, industries, database, ml-pipelines, ai-studio, workflows, or integrations.',
           },
           reason: { type: Type.STRING, description: 'Brief explanation for navigating there.' },
         },
@@ -641,14 +711,14 @@ async function startServer() {
     {
       name: 'train_ml_pipeline',
       description:
-        'Automatically train a real Machine Learning or Deep Learning model (linear_regression, neural_network_mlp, kmeans_clustering, or anomaly_isolation) on the active user table, auto-selecting optimal numeric features and target if omitted, and saving the trained model to the Model Registry.',
+        'Automatically train a real Machine Learning or Deep Learning model (linear_regression, gradient_boosted_trees, neural_network_mlp, kmeans_clustering, or anomaly_isolation) on the active user table, auto-selecting optimal numeric features and target if omitted, and saving the trained model to the Model Registry.',
       parameters: {
         type: Type.OBJECT,
         properties: {
           algorithm: {
             type: Type.STRING,
             description:
-              'One of: linear_regression, neural_network_mlp, kmeans_clustering, anomaly_isolation.',
+              'One of: linear_regression, gradient_boosted_trees, neural_network_mlp, kmeans_clustering, anomaly_isolation.',
           },
           targetColumn: {
             type: Type.STRING,
@@ -722,6 +792,24 @@ async function startServer() {
         },
       },
     },
+    {
+      name: 'run_automl_benchmark',
+      description:
+        'Run a competitive AutoML leaderboard on the active user table comparing Multiple Linear Regression (OLS), Gradient Boosted Decision Trees (GBDT), and Deep Learning MLP, saving all models and promoting the winning Champion model for real-time stream scoring.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          targetColumn: {
+            type: Type.STRING,
+            description: 'Optional numeric target column to predict. Auto-selected if omitted.',
+          },
+          openBigDataHub: {
+            type: Type.BOOLEAN,
+            description: 'Open the Big Data & Real-Time ML Systems view after benchmarking (default false).',
+          },
+        },
+      },
+    },
   ];
 
   const PERSONA_SYSTEM_PROMPTS: Record<string, string> = {
@@ -786,11 +874,23 @@ async function startServer() {
     const snapshotModels: unknown[] = Array.isArray(snapshot.models) ? snapshot.models.slice(0, 20) : [];
     const snapshotWorkflows: Array<{ id: string; name: string; tableId: string; enabled: boolean; trigger: string }> =
       Array.isArray(snapshot.workflows) ? snapshot.workflows.slice(0, 30) : [];
+    const snapshotUserProfile =
+      snapshot.userProfile && typeof snapshot.userProfile === 'object' ? snapshot.userProfile : null;
+    const snapshotBusinessIntegrations: unknown[] = Array.isArray(snapshot.businessIntegrations)
+      ? snapshot.businessIntegrations.slice(0, 20)
+      : [];
 
     const contextSummary =
       datasetContext && typeof datasetContext === 'object'
         ? JSON.stringify(datasetContext).slice(0, 20000)
         : 'No tables have been uploaded or created by the user yet.';
+
+    const userProfileSection = snapshotUserProfile
+      ? `\nACTIVE_USER_BUSINESS_PROFILE:\n${JSON.stringify({
+          profile: snapshotUserProfile,
+          businessIntegrations: snapshotBusinessIntegrations,
+        }).slice(0, 6000)}`
+      : '';
 
     const customInstructions =
       typeof customPrompt === 'string' && customPrompt.trim()
@@ -801,9 +901,11 @@ async function startServer() {
       PERSONA_SYSTEM_PROMPTS[safePersona],
       'You operate with a real Agentic AI tool-calling loop that directly controls DataForge Studio features. Whenever the user asks to automate tasks, run automatic regression, train ML/Deep Learning models, clean data, build schemas, deploy/run workflows, query numbers, calculate unit economics or AI capacity, or run full end-to-end automation, ALWAYS CALL THE APPROPRIATE TOOL(S) immediately.',
       'For broad requests like "do the rest of the tasks automatically", "run full automation", or "run automatic regression and workflows", invoke run_full_autopilot (or train_ml_pipeline + clean_table_data + deploy_automated_workflow) directly.',
+      'When ACTIVE_USER_BUSINESS_PROFILE is provided, tailor insights, KPI comparisons, and automation recommendations to the user’s real role, organization, custom business inputs, objectives, and connected business integrations.',
       'Strict Zero-Sample-Data Honesty Rule: Never fabricate dataset rows, fake company metrics, or unverified counts. Created table blueprints must always be empty schemas ready for the user’s own data.',
       'After executing tools, synthesize a crisp, executive-ready answer summarizing the exact tool results and next steps.',
       customInstructions,
+      userProfileSection,
       '',
       'LIVE_WORKSPACE_SUMMARY:',
       contextSummary,
@@ -855,7 +957,8 @@ async function startServer() {
           | 'navigate'
           | 'train_ml_pipeline'
           | 'clean_table_data'
-          | 'run_full_autopilot';
+          | 'run_full_autopilot'
+          | 'run_automl_benchmark';
         label: string;
         summary: string;
         payload: Record<string, unknown>;
@@ -877,6 +980,9 @@ async function startServer() {
       ]);
       const ALLOWED_SECTIONS = new Set([
         'overview',
+        'analysis',
+        'profile',
+        'big-data',
         'industries',
         'database',
         'ml-pipelines',
@@ -1249,6 +1355,7 @@ async function startServer() {
             } else if (name === 'train_ml_pipeline') {
               const ALLOWED_ALGOS = new Set([
                 'linear_regression',
+                'gradient_boosted_trees',
                 'neural_network_mlp',
                 'kmeans_clustering',
                 'anomaly_isolation',
@@ -1276,7 +1383,10 @@ async function startServer() {
               const requestedFeatures = Array.isArray(args.featureColumns)
                 ? args.featureColumns.map(String).filter((f) => numericCols.includes(f))
                 : [];
-              const isSup = algo === 'linear_regression' || algo === 'neural_network_mlp';
+              const isSup =
+                algo === 'linear_regression' ||
+                algo === 'gradient_boosted_trees' ||
+                algo === 'neural_network_mlp';
               const finalFeatures =
                 requestedFeatures.length > 0
                   ? isSup
@@ -1297,6 +1407,7 @@ async function startServer() {
               const clustersK = Math.min(8, Math.max(2, Number(args.clustersK) || 3));
               const algoLabel: Record<string, string> = {
                 linear_regression: 'Automatic Ridge OLS Regression',
+                gradient_boosted_trees: 'Automatic Gradient Boosted Trees (GBDT)',
                 neural_network_mlp: 'Automatic Deep Learning MLP',
                 kmeans_clustering: `Automatic K-Means++ (K=${clustersK})`,
                 anomaly_isolation: 'Automatic Anomaly Isolation',
@@ -1401,6 +1512,44 @@ async function startServer() {
                 deployAndRunWorkflow,
               };
               summary = `Queued end-to-end Full Autopilot across hygiene, automatic regression/ML, and automated workflows on "${activeTableMeta.name}".`;
+            } else if (name === 'run_automl_benchmark') {
+              if (!activeTableMeta?.id) {
+                throw new Error(
+                  'No active table loaded yet. Upload a CSV/JSON dataset first so AutoML can benchmark models.'
+                );
+              }
+              const numericCols = (activeTableMeta.columns ?? [])
+                .filter((c) => c.type === 'number')
+                .map((c) => c.name);
+              if (numericCols.length === 0) {
+                throw new Error(
+                  `Active table "${activeTableMeta.name}" has no numeric columns for AutoML.`
+                );
+              }
+              const preferredTarget =
+                typeof args.targetColumn === 'string' && numericCols.includes(args.targetColumn)
+                  ? args.targetColumn
+                  : undefined;
+              const openBigDataHub = Boolean(args.openBigDataHub);
+              const actionId = `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+              clientActions.push({
+                id: actionId,
+                type: 'run_automl_benchmark',
+                label: `Run AutoML Leaderboard on "${activeTableMeta.name}"`,
+                summary: `Compare OLS Linear Regression, Gradient Boosted Trees (GBDT), and Deep Learning MLP`,
+                payload: {
+                  tableId: activeTableMeta.id,
+                  targetColumn: preferredTarget,
+                  openBigDataHub,
+                },
+              });
+              toolResult = {
+                queued: true,
+                tableName: activeTableMeta.name,
+                numericColumnsAvailable: numericCols,
+                targetColumn: preferredTarget ?? 'auto-select',
+              };
+              summary = `Queued competitive AutoML benchmark (OLS vs GBDT vs MLP) on "${activeTableMeta.name}".`;
             } else {
               throw new Error(`Unknown tool "${name}".`);
             }
@@ -1744,12 +1893,17 @@ async function startServer() {
     next(err);
   });
 
+  const httpServer = http.createServer(app);
+
   // --- Vite Dev Middleware or Static Production Build ---
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -1761,7 +1915,7 @@ async function startServer() {
     });
   }
 
-  const server = app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`DataForge Studio server running at http://0.0.0.0:${PORT}`);
   });
 
@@ -1774,7 +1928,7 @@ async function startServer() {
       }
     }
     sseClients.clear();
-    server.close(() => process.exit(0));
+    httpServer.close(() => process.exit(0));
   };
   process.once('SIGINT', gracefulShutdown);
   process.once('SIGTERM', gracefulShutdown);

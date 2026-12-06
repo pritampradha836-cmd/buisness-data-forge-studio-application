@@ -638,12 +638,181 @@ export function trainAnomalyIsolation(table: UserTable, features: string[], thre
   };
 }
 
-// Real-time inference using trained model weights
-export function runModelInference(model: TrainedMLModel, inputValues: Record<string, number>): string {
-  const art = model.inferenceArtifact;
-  if (!art) {
-    return 'This pipeline type does not expose point inference.';
+// 5. Gradient Boosted Decision Stumps (GBDT Ensemble Regressor for Big Data Tabular Systems)
+export function trainGradientBoostedTrees(
+  table: UserTable,
+  features: string[],
+  target: string,
+  options: { estimators?: number; learningRate?: number; trainRatio?: number } = {}
+): TrainedMLModel {
+  if (features.length === 0) {
+    throw new Error('Select at least one numeric feature column to train Gradient Boosted Trees.');
   }
+  const { X, y } = extractNumericMatrix(table, features, target);
+  if (X.length < 6) {
+    throw new Error('At least 6 complete numeric rows are required to train Gradient Boosted Trees.');
+  }
+
+  const estimators = Math.max(10, Math.min(120, options.estimators ?? 45));
+  const learningRate = Math.max(0.02, Math.min(0.4, options.learningRate ?? 0.12));
+  const trainRatio = options.trainRatio ?? 0.8;
+
+  const { normalized, means, stds } = standardizeFeatures(X);
+  const indices = deterministicShuffleIndices(X.length);
+  const splitIdx = Math.max(4, Math.min(X.length - 1, Math.floor(X.length * trainRatio)));
+  const trainIdx = indices.slice(0, splitIdx);
+  const testIdx = indices.slice(splitIdx);
+  const evalSet = testIdx.length >= 2 ? testIdx : trainIdx;
+
+  const basePred = trainIdx.reduce((sum, i) => sum + y[i], 0) / trainIdx.length;
+  const trainPreds = new Map<number, number>();
+  const evalPreds = new Map<number, number>();
+  for (const i of trainIdx) trainPreds.set(i, basePred);
+  for (const i of evalSet) evalPreds.set(i, basePred);
+
+  const d = features.length;
+  const featureGain = new Array<number>(d).fill(0);
+  const stumps: {
+    featureIndex: number;
+    threshold: number;
+    leftValue: number;
+    rightValue: number;
+  }[] = [];
+  const lossHistory: { epoch: number; trainLoss: number; valLoss: number }[] = [];
+
+  for (let m = 0; m < estimators; m++) {
+    let bestLoss = Infinity;
+    let bestFeature = 0;
+    let bestThreshold = 0;
+    let bestLeft = 0;
+    let bestRight = 0;
+
+    // Precompute residuals for training indices
+    const residuals = trainIdx.map((i) => y[i] - (trainPreds.get(i) ?? basePred));
+    const totalResidVar = residuals.reduce((s, r) => s + r * r, 0);
+
+    for (let f = 0; f < d; f++) {
+      // Sample up to 16 quantile candidate split thresholds per feature for fast Big Data scaling
+      const colVals = trainIdx.map((i) => normalized[i][f]).sort((a, b) => a - b);
+      const step = Math.max(1, Math.floor(colVals.length / 16));
+      for (let k = step; k < colVals.length; k += step) {
+        const thresh = (colVals[k - 1] + colVals[k]) / 2;
+        let lSum = 0;
+        let lCnt = 0;
+        let rSum = 0;
+        let rCnt = 0;
+        for (let idxPos = 0; idxPos < trainIdx.length; idxPos++) {
+          const i = trainIdx[idxPos];
+          const r = residuals[idxPos];
+          if (normalized[i][f] <= thresh) {
+            lSum += r;
+            lCnt += 1;
+          } else {
+            rSum += r;
+            rCnt += 1;
+          }
+        }
+        if (lCnt === 0 || rCnt === 0) continue;
+        const lMean = lSum / lCnt;
+        const rMean = rSum / rCnt;
+
+        let sse = 0;
+        for (let idxPos = 0; idxPos < trainIdx.length; idxPos++) {
+          const i = trainIdx[idxPos];
+          const r = residuals[idxPos];
+          const diff = normalized[i][f] <= thresh ? r - lMean : r - rMean;
+          sse += diff * diff;
+        }
+        if (sse < bestLoss) {
+          bestLoss = sse;
+          bestFeature = f;
+          bestThreshold = thresh;
+          bestLeft = lMean;
+          bestRight = rMean;
+        }
+      }
+    }
+
+    const gain = Math.max(0, totalResidVar - bestLoss);
+    featureGain[bestFeature] += gain;
+    stumps.push({
+      featureIndex: bestFeature,
+      threshold: bestThreshold,
+      leftValue: bestLeft,
+      rightValue: bestRight,
+    });
+
+    for (const i of trainIdx) {
+      const delta = normalized[i][bestFeature] <= bestThreshold ? bestLeft : bestRight;
+      trainPreds.set(i, (trainPreds.get(i) ?? basePred) + learningRate * delta);
+    }
+    for (const i of evalSet) {
+      const delta = normalized[i][bestFeature] <= bestThreshold ? bestLeft : bestRight;
+      evalPreds.set(i, (evalPreds.get(i) ?? basePred) + learningRate * delta);
+    }
+
+    if ((m + 1) % 3 === 0 || m === 0 || m === estimators - 1) {
+      let trMse = 0;
+      for (const i of trainIdx) trMse += (y[i] - (trainPreds.get(i) ?? basePred)) ** 2;
+      let vaMse = 0;
+      for (const i of evalSet) vaMse += (y[i] - (evalPreds.get(i) ?? basePred)) ** 2;
+      lossHistory.push({
+        epoch: m + 1,
+        trainLoss: Number(Math.sqrt(trMse / trainIdx.length).toFixed(4)),
+        valLoss: Number(Math.sqrt(vaMse / evalSet.length).toFixed(4)),
+      });
+    }
+  }
+
+  const actuals = evalSet.map((i) => y[i]);
+  const preds = evalSet.map((i) => evalPreds.get(i) ?? basePred);
+  const metrics = computeRegressionMetrics(actuals, preds);
+  const totalGain = featureGain.reduce((a, b) => a + b, 0) || 1;
+
+  return {
+    id: generateId('gbdt'),
+    name: `Gradient Boosted Trees (${estimators}) -> ${target}`,
+    tableId: table.id,
+    tableName: table.name,
+    algorithm: 'gradient_boosted_trees',
+    features,
+    target,
+    trainedAt: new Date().toISOString(),
+    sampleCount: X.length,
+    trainCount: trainIdx.length,
+    testCount: testIdx.length,
+    metrics: {
+      ...metrics,
+      finalLoss: lossHistory[lossHistory.length - 1]?.valLoss,
+    },
+    lossHistory,
+    featureWeights: features.map((f, idx) => ({
+      feature: f,
+      weight: Number(((featureGain[idx] / totalGain) * 100).toFixed(2)),
+    })),
+    predictionsPreview: actuals.slice(0, 60).map((act, i) => ({
+      index: i + 1,
+      actual: Number(act.toFixed(4)),
+      predicted: Number(preds[i].toFixed(4)),
+    })),
+    inferenceArtifact: {
+      type: 'gbdt',
+      means,
+      stds,
+      gbdtBase: basePred,
+      gbdtLearningRate: learningRate,
+      gbdtStumps: stumps,
+    },
+  };
+}
+
+// Numeric helper for real-time batch scoring
+export function scoreNumericPrediction(
+  model: TrainedMLModel,
+  inputValues: Record<string, number>
+): number | null {
+  const art = model.inferenceArtifact;
+  if (!art) return null;
 
   const xNorm = model.features.map((f, j) => {
     const raw = inputValues[f];
@@ -654,7 +823,16 @@ export function runModelInference(model: TrainedMLModel, inputValues: Record<str
   if (art.type === 'linear' && art.linearWeights && art.linearBias !== undefined) {
     let pred = art.linearBias;
     for (let j = 0; j < xNorm.length; j++) pred += xNorm[j] * art.linearWeights[j];
-    return `${pred.toFixed(4)} (${model.target})`;
+    return pred;
+  }
+
+  if (art.type === 'gbdt' && art.gbdtBase !== undefined && art.gbdtStumps) {
+    let pred = art.gbdtBase;
+    const lr = art.gbdtLearningRate ?? 0.12;
+    for (const s of art.gbdtStumps) {
+      pred += lr * (xNorm[s.featureIndex] <= s.threshold ? s.leftValue : s.rightValue);
+    }
+    return pred;
   }
 
   if (art.type === 'mlp' && art.mlpLayers) {
@@ -672,12 +850,34 @@ export function runModelInference(model: TrainedMLModel, inputValues: Record<str
       });
     }
     const rawOut = curr[0];
-    if (art.isBinaryClassification) {
-      return `Class ${rawOut >= 0.5 ? '1' : '0'} (Probability ${(rawOut * 100).toFixed(1)}%)`;
-    }
-    const pred = rawOut * (art.targetStd ?? 1) + (art.targetMean ?? 0);
-    return `${pred.toFixed(4)} (${model.target})`;
+    if (art.isBinaryClassification) return rawOut;
+    return rawOut * (art.targetStd ?? 1) + (art.targetMean ?? 0);
   }
+
+  return null;
+}
+
+// Real-time inference using trained model weights
+export function runModelInference(model: TrainedMLModel, inputValues: Record<string, number>): string {
+  const art = model.inferenceArtifact;
+  if (!art) {
+    return 'This pipeline type does not expose point inference.';
+  }
+
+  if (art.type === 'linear' || art.type === 'gbdt' || art.type === 'mlp') {
+    const val = scoreNumericPrediction(model, inputValues);
+    if (val === null) return 'Inference unavailable.';
+    if (art.type === 'mlp' && art.isBinaryClassification) {
+      return `Class ${val >= 0.5 ? '1' : '0'} (Probability ${(val * 100).toFixed(1)}%)`;
+    }
+    return `${val.toFixed(4)} (${model.target})`;
+  }
+
+  const xNorm = model.features.map((f, j) => {
+    const raw = inputValues[f];
+    const val = typeof raw === 'number' && Number.isFinite(raw) ? raw : art.means[j];
+    return (val - art.means[j]) / (art.stds[j] || 1);
+  });
 
   if (art.type === 'kmeans' && art.centroids) {
     let bestC = 0;

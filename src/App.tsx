@@ -14,20 +14,28 @@ import {
   Briefcase,
   Trash2,
   Building2,
+  UserCircle2,
+  Layers,
+  BarChart3,
 } from 'lucide-react';
 import type {
   ActiveSection,
   AgentBotPersonaId,
   AgentClientAction,
   AutopilotRunReport,
+  BusinessIntegration,
   CandidateProfile,
+  CellValue,
   ChatMessage,
   ChatSession,
   ColumnSchema,
   DataRecord,
   IngestEventLog,
   MLAlgorithm,
+  RealTimeScoreEvent,
+  SavedDashboardConfig,
   TrainedMLModel,
+  UserBusinessProfile,
   UserTable,
   WorkflowActionType,
   WorkflowExecutionLog,
@@ -38,10 +46,14 @@ import {
   clearAllWorkspaceData,
   EMPTY_CANDIDATE_PROFILE,
   loadWorkspace,
+  saveActiveProfileId,
+  saveBusinessIntegrations,
   saveCandidateProfile,
   saveChatSessions,
   saveModels,
+  saveSavedDashboards,
   saveTables,
+  saveUserProfiles,
   saveWorkflowLogs,
   saveWorkflows,
 } from './lib/storage';
@@ -63,6 +75,7 @@ import {
   runEndToEndAutopilot,
   trainAutomaticMLModel,
 } from './lib/autopilotEngine';
+import { evaluateRealTimeBatch, runAutoMLBenchmark } from './lib/bigDataEngine';
 import { DataImportModal } from './components/DataImportModal';
 import { OverviewDashboard } from './components/OverviewDashboard';
 import { DatabaseManager } from './components/DatabaseManager';
@@ -73,9 +86,15 @@ import { IntegrationsHub } from './components/IntegrationsHub';
 import { CandidateBriefModal } from './components/CandidateBriefModal';
 import { IndustrySolutionsHub } from './components/IndustrySolutionsHub';
 import { FloatingAgentDrawer } from './components/FloatingAgentDrawer';
+import { UserProfileHub } from './components/UserProfileHub';
+import { BigDataMLHub } from './components/BigDataMLHub';
+import { DataAnalysisDashboards } from './components/DataAnalysisDashboards';
 
 const NAV_ITEMS: { id: ActiveSection; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'overview', label: 'Analytics Overview', icon: LayoutDashboard },
+  { id: 'analysis', label: 'Analysis & Dashboards', icon: BarChart3 },
+  { id: 'profile', label: 'User Profile & Hub', icon: UserCircle2 },
+  { id: 'big-data', label: 'Big Data & ML Systems', icon: Layers },
   { id: 'industries', label: 'Industry Solutions', icon: Building2 },
   { id: 'database', label: 'Database Manager', icon: Database },
   { id: 'ml-pipelines', label: 'ML & Deep Learning', icon: Cpu },
@@ -101,6 +120,10 @@ export default function App() {
   const [workflowLogs, setWorkflowLogs] = useState<WorkflowExecutionLog[]>([]);
   const [ingestEvents, setIngestEvents] = useState<IngestEventLog[]>([]);
   const [candidateProfile, setCandidateProfile] = useState<CandidateProfile>(EMPTY_CANDIDATE_PROFILE);
+  const [userProfiles, setUserProfiles] = useState<UserBusinessProfile[]>([]);
+  const [activeProfileId, setActiveProfileId] = useState<string>('');
+  const [businessIntegrations, setBusinessIntegrations] = useState<BusinessIntegration[]>([]);
+  const [savedDashboards, setSavedDashboards] = useState<SavedDashboardConfig[]>([]);
 
   // Multi-Session Agentic AI Chatbot State
   const [chatSessions, setChatSessions] = useState<ChatSession[]>(() => [
@@ -115,11 +138,24 @@ export default function App() {
   const [sseConnected, setSseConnected] = useState(false);
   const [runningWorkflowId, setRunningWorkflowId] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [championModelId, setChampionModelId] = useState<string>('');
+  const [realTimeEvents, setRealTimeEvents] = useState<RealTimeScoreEvent[]>([]);
+  const [autoDispatchEnabled, setAutoDispatchEnabled] = useState<boolean>(true);
 
   const tablesRef = useRef(tables);
   tablesRef.current = tables;
   const workflowsRef = useRef(workflows);
   workflowsRef.current = workflows;
+  const activeProfileIdRef = useRef(activeProfileId);
+  activeProfileIdRef.current = activeProfileId;
+  const modelsRef = useRef(models);
+  modelsRef.current = models;
+  const championModelIdRef = useRef(championModelId);
+  championModelIdRef.current = championModelId;
+  const businessIntegrationsRef = useRef(businessIntegrations);
+  businessIntegrationsRef.current = businessIntegrations;
+  const autoDispatchEnabledRef = useRef(autoDispatchEnabled);
+  autoDispatchEnabledRef.current = autoDispatchEnabled;
 
   // Hydrate persisted user workspace from IndexedDB
   useEffect(() => {
@@ -132,6 +168,10 @@ export default function App() {
       setWorkflows(snap.workflows);
       setWorkflowLogs(snap.workflowLogs);
       setCandidateProfile(snap.candidateProfile);
+      setUserProfiles(snap.userProfiles);
+      setActiveProfileId(snap.activeProfileId || snap.userProfiles[0]?.id || '');
+      setBusinessIntegrations(snap.businessIntegrations);
+      setSavedDashboards(snap.savedDashboards);
       if (snap.chatSessions.length > 0) {
         setChatSessions(snap.chatSessions);
         setActiveChatSessionId(snap.chatSessions[0].id);
@@ -171,10 +211,36 @@ export default function App() {
     if (hydrated) saveChatSessions(chatSessions);
   }, [chatSessions, hydrated]);
 
+  useEffect(() => {
+    if (hydrated) saveUserProfiles(userProfiles);
+  }, [userProfiles, hydrated]);
+
+  useEffect(() => {
+    if (hydrated) saveActiveProfileId(activeProfileId);
+  }, [activeProfileId, hydrated]);
+
+  useEffect(() => {
+    if (hydrated) saveBusinessIntegrations(businessIntegrations);
+  }, [businessIntegrations, hydrated]);
+
+  useEffect(() => {
+    if (hydrated) saveSavedDashboards(savedDashboards);
+  }, [savedDashboards, hydrated]);
+
   const activeTable = useMemo(() => {
     if (tables.length === 0) return null;
     return tables.find((t) => t.id === activeTableId) ?? tables[0];
   }, [tables, activeTableId]);
+
+  const activeProfile = useMemo(() => {
+    if (userProfiles.length === 0) return null;
+    return userProfiles.find((p) => p.id === activeProfileId) ?? userProfiles[0];
+  }, [userProfiles, activeProfileId]);
+
+  const activeProfileIntegrations = useMemo(() => {
+    if (!activeProfile) return [];
+    return businessIntegrations.filter((i) => i.profileId === activeProfile.id);
+  }, [businessIntegrations, activeProfile]);
 
   const activeChatSession = useMemo(() => {
     return chatSessions.find((s) => s.id === activeChatSessionId) ?? chatSessions[0];
@@ -447,6 +513,7 @@ export default function App() {
           return next;
         });
 
+        const scoreStart = performance.now();
         setActiveTableId((curr) => curr || resolvedTableId);
 
         setIngestEvents((prev) =>
@@ -463,13 +530,135 @@ export default function App() {
           ].slice(0, 50)
         );
 
-        // Automatically trigger matching enabled 'on_ingest' workflows
+        // Automatically score incoming real-time stream batch, detect feature drift,
+        // dispatch matching enabled Business Integrations, and trigger matching workflows.
         queueMicrotask(() => {
+          const tableForScoring = updatedTableForWorkflow;
+          let anomalyCount = 0;
+          let driftScore = 0;
+          let predictionSummary: string | undefined;
+          let scoredModelName: string | undefined;
+
+          if (tableForScoring) {
+            const champ =
+              modelsRef.current.find((m) => m.id === championModelIdRef.current) ??
+              modelsRef.current.find(
+                (m) =>
+                  m.tableId === resolvedTableId &&
+                  m.inferenceArtifact &&
+                  m.inferenceArtifact.type !== 'kmeans'
+              ) ??
+              null;
+            scoredModelName = champ?.name;
+            const evalRes = evaluateRealTimeBatch(
+              tableForScoring,
+              batch.records as Record<string, CellValue>[],
+              champ
+            );
+            anomalyCount = evalRes.anomalyCount;
+            driftScore = evalRes.driftScore;
+            predictionSummary = evalRes.predictionSummary;
+          }
+
+          // Automatic Business Integration Webhook Dispatch
+          const matchedIntegrations = autoDispatchEnabledRef.current
+            ? businessIntegrationsRef.current.filter((item) => {
+                if (!item.enabled || item.direction === 'inbound_api') return false;
+                if (!item.endpointUrl || !item.endpointUrl.startsWith('https://')) return false;
+                if (item.profileId && activeProfileIdRef.current && item.profileId !== activeProfileIdRef.current) {
+                  return false;
+                }
+                if (item.linkedTableId && item.linkedTableId !== resolvedTableId) return false;
+                if (item.eventTrigger === 'on_ingest') return true;
+                if (item.eventTrigger === 'anomaly_detected' && anomalyCount > 0) return true;
+                return false;
+              })
+            : [];
+
+          const dispatchedNames = matchedIntegrations.map((m) => m.name);
+
+          for (const integration of matchedIntegrations) {
+            const headerMap: Record<string, string> = {};
+            for (const h of integration.customHeaders) {
+              if (h.key.trim()) headerMap[h.key.trim()] = h.value;
+            }
+            void fetch('/api/integrations/webhook-push', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                url: integration.endpointUrl,
+                headers: headerMap,
+                payload: {
+                  event: anomalyCount > 0 ? 'realtime_anomaly_alert' : 'realtime_stream_ingest',
+                  integrationName: integration.name,
+                  provider: integration.provider,
+                  tableId: resolvedTableId,
+                  tableName: resolvedTableName,
+                  source: batch.source,
+                  recordCount: batch.records.length,
+                  driftScore,
+                  anomalyCount,
+                  championModel: scoredModelName ?? null,
+                  predictionSummary: predictionSummary ?? null,
+                  receivedAt: batch.receivedAt,
+                },
+              }),
+            })
+              .then(async (resp) => {
+                const body = await resp.json().catch(() => ({}));
+                setBusinessIntegrations((prev) =>
+                  prev.map((x) =>
+                    x.id === integration.id
+                      ? {
+                          ...x,
+                          lastTestedAt: new Date().toISOString(),
+                          lastStatusCode: typeof body.status === 'number' ? body.status : resp.status,
+                          lastDeliveryOk: Boolean(resp.ok && body.delivered !== false),
+                          deliveryCount: x.deliveryCount + 1,
+                        }
+                      : x
+                  )
+                );
+              })
+              .catch(() => {
+                setBusinessIntegrations((prev) =>
+                  prev.map((x) =>
+                    x.id === integration.id
+                      ? {
+                          ...x,
+                          lastTestedAt: new Date().toISOString(),
+                          lastDeliveryOk: false,
+                        }
+                      : x
+                  )
+                );
+              });
+          }
+
+          const scoreEvent: RealTimeScoreEvent = {
+            id: batch.id,
+            timestamp: batch.receivedAt,
+            tableId: resolvedTableId,
+            tableName: resolvedTableName,
+            source: batch.source,
+            recordCount: batch.records.length,
+            modelName: scoredModelName,
+            predictionSummary,
+            anomalyCount,
+            driftScore,
+            autoDispatchedIntegrations: dispatchedNames,
+            latencyMs: Math.max(1, Math.round(performance.now() - scoreStart)),
+          };
+          setRealTimeEvents((prev) => [scoreEvent, ...prev].slice(0, 50));
+
           const matching = workflowsRef.current.filter(
-            (w) => w.enabled && w.trigger === 'on_ingest' && w.tableId === resolvedTableId
+            (w) =>
+              w.enabled &&
+              w.tableId === resolvedTableId &&
+              (w.trigger === 'on_ingest' || (w.trigger === 'anomaly_detected' && anomalyCount > 0))
           );
           for (const wf of matching) {
-            void executeWorkflow(wf, `API Ingest (${batch.source})`, updatedTableForWorkflow);
+            void executeWorkflow(wf, `Live Stream (${batch.source})`, updatedTableForWorkflow);
           }
         });
       } catch (err) {
@@ -486,6 +675,33 @@ export default function App() {
     };
   }, [executeWorkflow]);
 
+  const syncCandidateFromProfile = useCallback((profile: UserBusinessProfile) => {
+    const synced: CandidateProfile = {
+      fullName: profile.fullName,
+      roleTitle: profile.roleTitle,
+      email: profile.email,
+      githubUrl: profile.githubUrl,
+      linkedinUrl: profile.linkedinUrl,
+      summary: profile.bio,
+    };
+    setCandidateProfile(synced);
+    void saveCandidateProfile(synced);
+  }, []);
+
+  const linkTableToActiveProfile = useCallback((tableId: string) => {
+    const targetProfileId = activeProfileIdRef.current;
+    setUserProfiles((prev) => {
+      if (prev.length === 0) return prev;
+      const resolvedId =
+        targetProfileId && prev.some((p) => p.id === targetProfileId) ? targetProfileId : prev[0].id;
+      return prev.map((p) =>
+        p.id === resolvedId && !p.linkedTableIds.includes(tableId)
+          ? { ...p, linkedTableIds: [tableId, ...p.linkedTableIds], updatedAt: new Date().toISOString() }
+          : p
+      );
+    });
+  }, []);
+
   const handleCreateTable = (table: UserTable) => {
     setTables((prev) => {
       const next = [table, ...prev];
@@ -493,6 +709,7 @@ export default function App() {
       return next;
     });
     setActiveTableId(table.id);
+    linkTableToActiveProfile(table.id);
   };
 
   const handleDeleteTable = (id: string) => {
@@ -504,12 +721,83 @@ export default function App() {
       }
       return next;
     });
+    setUserProfiles((prev) =>
+      prev.map((p) =>
+        p.linkedTableIds.includes(id)
+          ? { ...p, linkedTableIds: p.linkedTableIds.filter((tid) => tid !== id) }
+          : p
+      )
+    );
+    setBusinessIntegrations((prev) =>
+      prev.map((i) => (i.linkedTableId === id ? { ...i, linkedTableId: undefined } : i))
+    );
   };
+
+  const handleCreateProfile = useCallback(
+    (profile: UserBusinessProfile) => {
+      setUserProfiles((prev) => [profile, ...prev]);
+      setActiveProfileId(profile.id);
+      syncCandidateFromProfile(profile);
+    },
+    [syncCandidateFromProfile]
+  );
+
+  const handleUpdateProfile = useCallback(
+    (updated: UserBusinessProfile) => {
+      setUserProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      if (!activeProfileIdRef.current || activeProfileIdRef.current === updated.id) {
+        syncCandidateFromProfile(updated);
+      }
+    },
+    [syncCandidateFromProfile]
+  );
+
+  const handleDeleteProfile = useCallback(
+    (profileId: string) => {
+      setUserProfiles((prev) => {
+        const next = prev.filter((p) => p.id !== profileId);
+        if (activeProfileIdRef.current === profileId) {
+          const fallback = next[0];
+          setActiveProfileId(fallback?.id ?? '');
+          if (fallback) syncCandidateFromProfile(fallback);
+        }
+        return next;
+      });
+      setBusinessIntegrations((prev) => prev.filter((i) => i.profileId !== profileId));
+    },
+    [syncCandidateFromProfile]
+  );
+
+  const handleImportProfileBundle = useCallback(
+    (profile: UserBusinessProfile, importedIntegrations: BusinessIntegration[]) => {
+      setUserProfiles((prev) => [profile, ...prev]);
+      setActiveProfileId(profile.id);
+      if (importedIntegrations.length > 0) {
+        setBusinessIntegrations((prev) => [...importedIntegrations, ...prev]);
+      }
+      syncCandidateFromProfile(profile);
+    },
+    [syncCandidateFromProfile]
+  );
 
   const handleSaveCandidateProfile = (profile: CandidateProfile) => {
     setCandidateProfile(profile);
     saveCandidateProfile(profile);
   };
+
+  const handleSaveDashboard = useCallback((dashboard: SavedDashboardConfig) => {
+    setSavedDashboards((prev) => {
+      const exists = prev.some((d) => d.id === dashboard.id);
+      if (exists) {
+        return prev.map((d) => (d.id === dashboard.id ? dashboard : d));
+      }
+      return [dashboard, ...prev];
+    });
+  }, []);
+
+  const handleDeleteDashboard = useCallback((id: string) => {
+    setSavedDashboards((prev) => prev.filter((d) => d.id !== id));
+  }, []);
 
   const handleResetWorkspace = async () => {
     await clearAllWorkspaceData();
@@ -519,6 +807,11 @@ export default function App() {
     setWorkflows([]);
     setWorkflowLogs([]);
     setIngestEvents([]);
+    setBusinessIntegrations([]);
+    setSavedDashboards([]);
+    setRealTimeEvents([]);
+    setChampionModelId('');
+    setUserProfiles((prev) => prev.map((p) => ({ ...p, linkedTableIds: [] })));
     const fresh = createDefaultChatSession('data-scientist');
     setChatSessions([fresh]);
     setActiveChatSessionId(fresh.id);
@@ -557,6 +850,7 @@ export default function App() {
             return next;
           });
           setActiveTableId(created.id);
+          linkTableToActiveProfile(created.id);
           return `Created empty schema "${created.name}" (${created.columns.length} columns).`;
         }
       } else if (action.type === 'deploy_workflow') {
@@ -675,10 +969,34 @@ export default function App() {
             setAutopilotRunning(false);
           }
         }
+      } else if (action.type === 'run_automl_benchmark') {
+        const tableId = String(action.payload.tableId || '');
+        const target =
+          tablesRef.current.find((t) => t.id === tableId) ?? tablesRef.current[0] ?? null;
+        if (target) {
+          try {
+            const entries = runAutoMLBenchmark(target, {
+              targetColumn:
+                typeof action.payload.targetColumn === 'string'
+                  ? action.payload.targetColumn
+                  : undefined,
+            });
+            if (entries.length > 0) {
+              setModels((prev) => [...entries.map((e) => e.model), ...prev]);
+              setChampionModelId(entries[0].model.id);
+              if (action.payload.openBigDataHub) {
+                setSection('big-data');
+              }
+              return `Benchmarked ${entries.length} models · Champion: ${entries[0].model.name} (${entries[0].primaryScoreLabel} ${entries[0].primaryScoreValue}).`;
+            }
+          } catch (err) {
+            return err instanceof Error ? `AutoML skipped: ${err.message}` : 'AutoML benchmark failed.';
+          }
+        }
       }
       return undefined;
     },
-    [executeWorkflow, handleUpdateTable]
+    [executeWorkflow, handleUpdateTable, linkTableToActiveProfile]
   );
 
   const handleApplyAgentAction = useCallback(
@@ -706,80 +1024,99 @@ export default function App() {
     [activeChatSession.id, executeAgentClientAction]
   );
 
-  const handleRunFullAutopilot = useCallback(async () => {
-    if (!activeTable || autopilotRunning) return;
-    setAutopilotRunning(true);
-    setAgentChatError(null);
-    try {
-      const report = await runEndToEndAutopilot(
-        activeTable,
-        {
-          onUpdateTable: handleUpdateTable,
-          onSaveModel: (m) => setModels((prev) => [m, ...prev]),
-          onDeployWorkflow: (rule) => setWorkflows((prev) => [rule, ...prev]),
-          onRunWorkflow: executeWorkflow,
-        },
-        {
-          includeDeepLearning: true,
-          deployAndRunWorkflow: true,
-        }
-      );
-      setLastAutopilotReport(report);
-
-      // Record an audit message inside the active chat session
-      const summaryLines = [
-        `Completed Full Autopilot on "${report.tableName}" in ${report.totalDurationMs}ms:`,
-        ...report.steps.map(
-          (s) => `• ${s.stage} (${s.status.toUpperCase()}): ${s.detail}`
-        ),
-      ].join('\n');
-
-      const autoMsg: ChatMessage = {
-        id: generateId('msg'),
-        role: 'assistant',
-        content: summaryLines,
-        timestamp: new Date().toISOString(),
-        toolTrace: report.steps.map((s) => ({
-          id: s.id,
-          toolName: s.stage,
-          args: {},
-          resultSummary: s.detail,
-          status: s.status === 'failed' ? 'error' : 'ok',
-          durationMs: s.durationMs,
-        })),
-        actions: [
+  const runAutopilotForTable = useCallback(
+    async (target: UserTable) => {
+      if (autopilotRunning) return;
+      setAutopilotRunning(true);
+      setAgentChatError(null);
+      try {
+        const report = await runEndToEndAutopilot(
+          target,
           {
-            id: generateId('act'),
-            type: 'run_full_autopilot',
-            label: `Full Autopilot on "${report.tableName}"`,
-            summary: `${report.modelsTrained.length} ML/DL model(s) saved · Workflow executed`,
-            applied: true,
-            resultDetail:
-              report.modelsTrained.length > 0
-                ? `Trained: ${report.modelsTrained.join(' · ')}`
-                : `Cleaned ${report.rowsCleaned} cell(s)/row(s) and ran monitoring workflow.`,
-            payload: { tableId: activeTable.id },
+            onUpdateTable: handleUpdateTable,
+            onSaveModel: (m) => setModels((prev) => [m, ...prev]),
+            onDeployWorkflow: (rule) => setWorkflows((prev) => [rule, ...prev]),
+            onRunWorkflow: executeWorkflow,
           },
-        ],
-        rounds: 1,
-        model: 'autopilot-engine',
-      };
+          {
+            includeDeepLearning: true,
+            deployAndRunWorkflow: true,
+          }
+        );
+        setLastAutopilotReport(report);
 
-      setChatSessions((prev) =>
-        prev.map((s) =>
-          s.id === activeChatSession.id
-            ? {
-                ...s,
-                messages: [...s.messages, autoMsg],
-                updatedAt: autoMsg.timestamp,
-              }
-            : s
-        )
-      );
-    } finally {
-      setAutopilotRunning(false);
-    }
-  }, [activeChatSession.id, activeTable, autopilotRunning, executeWorkflow, handleUpdateTable]);
+        // Record an audit message inside the active chat session
+        const summaryLines = [
+          `Completed Full Autopilot on "${report.tableName}" in ${report.totalDurationMs}ms:`,
+          ...report.steps.map(
+            (s) => `• ${s.stage} (${s.status.toUpperCase()}): ${s.detail}`
+          ),
+        ].join('\n');
+
+        const autoMsg: ChatMessage = {
+          id: generateId('msg'),
+          role: 'assistant',
+          content: summaryLines,
+          timestamp: new Date().toISOString(),
+          toolTrace: report.steps.map((s) => ({
+            id: s.id,
+            toolName: s.stage,
+            args: {},
+            resultSummary: s.detail,
+            status: s.status === 'failed' ? 'error' : 'ok',
+            durationMs: s.durationMs,
+          })),
+          actions: [
+            {
+              id: generateId('act'),
+              type: 'run_full_autopilot',
+              label: `Full Autopilot on "${report.tableName}"`,
+              summary: `${report.modelsTrained.length} ML/DL model(s) saved · Workflow executed`,
+              applied: true,
+              resultDetail:
+                report.modelsTrained.length > 0
+                  ? `Trained: ${report.modelsTrained.join(' · ')}`
+                  : `Cleaned ${report.rowsCleaned} cell(s)/row(s) and ran monitoring workflow.`,
+              payload: { tableId: target.id },
+            },
+          ],
+          rounds: 1,
+          model: 'autopilot-engine',
+        };
+
+        setChatSessions((prev) =>
+          prev.map((s) =>
+            s.id === activeChatSession.id
+              ? {
+                  ...s,
+                  messages: [...s.messages, autoMsg],
+                  updatedAt: autoMsg.timestamp,
+                }
+              : s
+          )
+        );
+      } finally {
+        setAutopilotRunning(false);
+      }
+    },
+    [activeChatSession.id, autopilotRunning, executeWorkflow, handleUpdateTable]
+  );
+
+  const handleRunFullAutopilot = useCallback(async () => {
+    if (!activeTable) return;
+    await runAutopilotForTable(activeTable);
+  }, [activeTable, runAutopilotForTable]);
+
+  const handleRunFullAutopilotOnTable = useCallback(
+    (tableId: string) => {
+      const target = tablesRef.current.find((t) => t.id === tableId);
+      if (!target) return;
+      setActiveTableId(target.id);
+      setSection('ai-studio');
+      void runAutopilotForTable(target);
+    },
+    [runAutopilotForTable]
+  );
 
   const handleCreateChatSession = useCallback((personaId: AgentBotPersonaId = 'data-scientist') => {
     const fresh = createDefaultChatSession(personaId);
@@ -863,11 +1200,25 @@ export default function App() {
 
       try {
         const datasetContext = buildDatasetContextForAI(tables, activeTable?.id);
+        const champModel =
+          models.find((m) => m.id === championModelId) ??
+          models.find((m) => m.tableId === activeTable?.id) ??
+          models[0] ??
+          null;
         const workspaceSnapshot = buildWorkspaceSnapshotForAgent(
           tables,
           activeTable,
           models,
-          workflows
+          workflows,
+          activeProfile,
+          activeProfileIntegrations,
+          {
+            streamConnected: sseConnected,
+            totalStreamBatches: realTimeEvents.length,
+            totalStreamRecords: realTimeEvents.reduce((s, e) => s + e.recordCount, 0),
+            championModelName: champModel?.name ?? null,
+            latestDriftScore: realTimeEvents[0]?.driftScore ?? null,
+          }
         );
         const res = await fetch('/api/ai/agent-chat', {
           method: 'POST',
@@ -930,6 +1281,8 @@ export default function App() {
     },
     [
       activeChatSession,
+      activeProfile,
+      activeProfileIntegrations,
       activeTable,
       agentChatLoading,
       executeAgentClientAction,
@@ -937,6 +1290,14 @@ export default function App() {
       tables,
       workflows,
     ]
+  );
+
+  const handleAskAgentWithProfile = useCallback(
+    (prompt: string) => {
+      setCopilotDrawerOpen(true);
+      void handleSendAgentChat(prompt);
+    },
+    [handleSendAgentChat]
   );
 
   const currentNavLabel = NAV_ITEMS.find((n) => n.id === section)?.label ?? 'Overview';
@@ -953,6 +1314,36 @@ export default function App() {
             className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
           >
             DataForge Studio
+          </button>
+        </div>
+
+        {/* Active User Profile Switcher */}
+        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => setSection('profile')}
+            className="w-full flex items-center gap-2.5 text-left rounded-lg px-2 py-1.5 hover:bg-slate-100/80 dark:hover:bg-slate-800/60 transition-colors"
+          >
+            <div className="w-8 h-8 rounded-lg bg-slate-900 dark:bg-blue-600 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
+              {activeProfile
+                ? activeProfile.fullName
+                    .trim()
+                    .split(/\s+/)
+                    .slice(0, 2)
+                    .map((p) => p[0]?.toUpperCase() || '')
+                    .join('') || 'UP'
+                : 'UP'}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                {activeProfile ? activeProfile.fullName : 'Create User Profile'}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {activeProfile
+                  ? activeProfile.organization || activeProfile.industry
+                  : 'Link data & business tools'}
+              </p>
+            </div>
           </button>
         </div>
 
@@ -1186,6 +1577,85 @@ export default function App() {
             />
           )}
 
+          {section === 'analysis' && (
+            <DataAnalysisDashboards
+              tables={tables}
+              activeTable={activeTable}
+              activeProfile={activeProfile}
+              integrations={businessIntegrations}
+              savedDashboards={savedDashboards}
+              onSelectTable={setActiveTableId}
+              onCreateTable={handleCreateTable}
+              onSaveDashboard={handleSaveDashboard}
+              onDeleteDashboard={handleDeleteDashboard}
+              onAddIntegration={(item) => setBusinessIntegrations((prev) => [item, ...prev])}
+              onOpenImport={() => setImportModalOpen(true)}
+              onNavigate={setSection}
+              onAskAgent={handleAskAgentWithProfile}
+            />
+          )}
+
+          {section === 'profile' && (
+            <UserProfileHub
+              profiles={userProfiles}
+              activeProfile={activeProfile}
+              tables={tables}
+              models={models}
+              workflows={workflows}
+              integrations={businessIntegrations}
+              onSelectProfile={(id) => {
+                setActiveProfileId(id);
+                const chosen = userProfiles.find((p) => p.id === id);
+                if (chosen) syncCandidateFromProfile(chosen);
+              }}
+              onCreateProfile={handleCreateProfile}
+              onUpdateProfile={handleUpdateProfile}
+              onDeleteProfile={handleDeleteProfile}
+              onAddIntegration={(item) => setBusinessIntegrations((prev) => [item, ...prev])}
+              onUpdateIntegration={(item) =>
+                setBusinessIntegrations((prev) => prev.map((x) => (x.id === item.id ? item : x)))
+              }
+              onDeleteIntegration={(id) =>
+                setBusinessIntegrations((prev) => prev.filter((x) => x.id !== id))
+              }
+              onImportProfileBundle={handleImportProfileBundle}
+              onSelectTable={setActiveTableId}
+              onCreateWorkflow={(rule) => setWorkflows((prev) => [rule, ...prev])}
+              onRunWorkflow={executeWorkflow}
+              onRunFullAutopilotOnTable={handleRunFullAutopilotOnTable}
+              onOpenImportTable={() => setImportModalOpen(true)}
+              onNavigate={setSection}
+              onAskAgentWithProfile={handleAskAgentWithProfile}
+            />
+          )}
+
+          {section === 'big-data' && (
+            <BigDataMLHub
+              tables={tables}
+              activeTable={activeTable}
+              models={models}
+              championModelId={championModelId}
+              activeProfile={activeProfile}
+              profileIntegrations={activeProfileIntegrations}
+              sseConnected={sseConnected}
+              realTimeEvents={realTimeEvents}
+              autoDispatchEnabled={autoDispatchEnabled}
+              onToggleAutoDispatch={() => setAutoDispatchEnabled((v) => !v)}
+              onSelectTable={setActiveTableId}
+              onCreateTable={handleCreateTable}
+              onSaveModels={(newModels) => setModels((prev) => [...newModels, ...prev])}
+              onSelectChampionModel={setChampionModelId}
+              onToggleIntegration={(updated) =>
+                setBusinessIntegrations((prev) =>
+                  prev.map((x) => (x.id === updated.id ? updated : x))
+                )
+              }
+              onOpenImport={() => setImportModalOpen(true)}
+              onNavigate={setSection}
+              onAskAgent={handleAskAgentWithProfile}
+            />
+          )}
+
           {section === 'industries' && (
             <IndustrySolutionsHub
               onCreateTable={handleCreateTable}
@@ -1247,6 +1717,7 @@ export default function App() {
               workflows={workflows}
               logs={workflowLogs}
               runningWorkflowId={runningWorkflowId}
+              savedIntegrations={activeProfileIntegrations}
               onCreateWorkflow={(rule) => setWorkflows((prev) => [rule, ...prev])}
               onToggleWorkflow={(id) =>
                 setWorkflows((prev) =>
@@ -1265,6 +1736,9 @@ export default function App() {
               activeTable={activeTable}
               sseConnected={sseConnected}
               ingestEvents={ingestEvents}
+              savedIntegrations={activeProfileIntegrations}
+              activeProfileName={activeProfile?.fullName}
+              onOpenProfileHub={() => setSection('profile')}
             />
           )}
         </main>
