@@ -14,7 +14,7 @@ import {
   Legend,
   Cell,
 } from 'recharts';
-import { Play, Sparkles, Upload, AlertCircle, Trash2, Calculator } from 'lucide-react';
+import { Play, Sparkles, Upload, AlertCircle, Trash2, Calculator, Compass } from 'lucide-react';
 import type { MLAlgorithm, TrainedMLModel, UserTable } from '../types/data';
 import { computeTableAnalytics } from '../lib/analytics';
 import {
@@ -27,6 +27,7 @@ import {
 } from '../lib/mlEngine';
 import { ResilientImage } from './ResilientImage';
 import { INDUSTRY_IMAGES } from './IndustrySolutionsHub';
+import { GoogleWorkspaceActionBar, type GoogleBridgeProps } from './GoogleWorkspaceActionBar';
 
 interface MLPipelineStudioProps {
   tables: UserTable[];
@@ -36,6 +37,7 @@ interface MLPipelineStudioProps {
   onUpdateModel: (model: TrainedMLModel) => void;
   onDeleteModel: (id: string) => void;
   onOpenImport: () => void;
+  googleBridge?: GoogleBridgeProps;
 }
 
 const CLUSTER_COLORS = ['#2563eb', '#0f766e', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#65a30d', '#be185d'];
@@ -48,6 +50,7 @@ export const MLPipelineStudio: React.FC<MLPipelineStudioProps> = ({
   onUpdateModel,
   onDeleteModel,
   onOpenImport,
+  googleBridge,
 }) => {
   const analytics = useMemo(() => (activeTable ? computeTableAnalytics(activeTable) : null), [activeTable]);
   const numericCols = analytics?.numericColumns ?? [];
@@ -237,7 +240,38 @@ export const MLPipelineStudio: React.FC<MLPipelineStudioProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+    <div className="space-y-6">
+      {googleBridge && (
+        <GoogleWorkspaceActionBar
+          bridge={googleBridge}
+          title="Publish ML Pipelines & Models to Google Workspace"
+          subtitle="Export training datasets to Sheets, publish model specs to Docs or Slides, schedule ML reviews on Calendar, or create deployment Tasks."
+          actions={['sheetsExport', 'docsReport', 'slidesDeck', 'gmailSend', 'tasksCreate', 'calendarEvent', 'firestoreSync']}
+          tableToExport={activeTable}
+          defaultTaskTitle={activeModel ? `Deploy & validate ${activeModel.name}` : `Train ML model on ${activeTable.name}`}
+          defaultEventTitle={activeModel ? `ML Model Review: ${activeModel.name}` : `ML Architecture Review — ${activeTable.name}`}
+          getReportContent={() => ({
+            title: activeModel ? `ML Model Specification — ${activeModel.name}` : `ML Pipeline Report — ${activeTable.name}`,
+            subtitle: activeModel
+              ? `${activeModel.algorithm} · Target: ${activeModel.target || 'unsupervised'} · Train ${activeModel.trainCount} / Test ${activeModel.testCount}`
+              : `${activeTable.rows.length.toLocaleString()} rows · ${numericCols.length} numeric features`,
+            body: [
+              `ML & DEEP LEARNING PIPELINE REPORT`,
+              `Dataset: ${activeTable.name} (${activeTable.rows.length} rows)`,
+              activeModel ? `Model: ${activeModel.name} (${activeModel.algorithm})` : 'Model: None trained yet',
+              activeModel ? `Features (${activeModel.features.length}): ${activeModel.features.join(', ')}` : '',
+              activeModel?.metrics.r2 !== undefined ? `Test R²: ${activeModel.metrics.r2}` : '',
+              activeModel?.metrics.rmse !== undefined ? `Test RMSE: ${activeModel.metrics.rmse}` : '',
+              activeModel?.metrics.accuracy !== undefined ? `Accuracy: ${activeModel.metrics.accuracy}%` : '',
+              activeModel?.aiAdvice ? `\nAI Pipeline Diagnosis:\n${activeModel.aiAdvice}` : '',
+            ]
+              .filter(Boolean)
+              .join('\n'),
+          })}
+          compact
+        />
+      )}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
       {/* Left Configuration Panel */}
       <div className="xl:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-5">
         <div>
@@ -501,15 +535,29 @@ export const MLPipelineStudio: React.FC<MLPipelineStudioProps> = ({
                     {new Date(activeModel.trainedAt).toLocaleTimeString()}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleAskAdvisor}
-                  disabled={advisorLoading}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 disabled:opacity-50 rounded-lg whitespace-nowrap shrink-0"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  {advisorLoading ? 'Analyzing Model...' : 'AI Pipeline Diagnosis'}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {googleBridge?.onOpenDeepXai &&
+                    activeModel.inferenceArtifact &&
+                    activeModel.inferenceArtifact.type !== 'kmeans' && (
+                      <button
+                        type="button"
+                        onClick={() => googleBridge.onOpenDeepXai?.(activeModel.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 bg-blue-50/60 dark:bg-blue-950/40 hover:bg-blue-100/70 dark:hover:bg-blue-900/50 rounded-lg whitespace-nowrap shrink-0"
+                      >
+                        <Compass className="w-3.5 h-3.5" />
+                        Inspect in XAI (SHAP & LIME)
+                      </button>
+                    )}
+                  <button
+                    type="button"
+                    onClick={handleAskAdvisor}
+                    disabled={advisorLoading}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 disabled:opacity-50 rounded-lg whitespace-nowrap shrink-0"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {advisorLoading ? 'Analyzing Model...' : 'AI Pipeline Diagnosis'}
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
@@ -856,6 +904,7 @@ export const MLPipelineStudio: React.FC<MLPipelineStudioProps> = ({
             )}
           </>
         )}
+      </div>
       </div>
     </div>
   );

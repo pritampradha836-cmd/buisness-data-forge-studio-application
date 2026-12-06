@@ -1,0 +1,303 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private authenticated user profile and workspace preferences isolated per Firebase UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Verified Google account email address (PII, owner-only)."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name of the workspace owner."
+        },
+        "organization": {
+          "type": "string",
+          "maxLength": 140,
+          "description": "Company or business organization name."
+        },
+        "roleTitle": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Job title or functional role."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "CloudTableSummary": {
+      "title": "CloudTableSummary",
+      "description": "Cloud-synced dataset table schema and compact preview rows owned by a user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "source": {
+          "type": "string",
+          "enum": ["csv", "json", "manual", "api"]
+        },
+        "rowCount": {
+          "type": "number"
+        },
+        "columnNames": {
+          "type": "array",
+          "description": "Bounded list of up to 100 column names."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "name", "source", "rowCount", "columnNames", "createdAt", "updatedAt"]
+    },
+    "CloudDashboard": {
+      "title": "CloudDashboard",
+      "description": "Cloud-synced analysis dashboard configuration owned by a user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "templateId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "tableId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "chartType": {
+          "type": "string",
+          "enum": ["bar", "line", "area", "composed", "scatter", "pie"]
+        },
+        "aggregation": {
+          "type": "string",
+          "enum": ["sum", "avg", "count", "max", "min"]
+        },
+        "paletteId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "topN": {
+          "type": "number"
+        },
+        "groupByColumn": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "metricColumn": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "secondaryMetricColumn": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "templateId",
+        "tableId",
+        "chartType",
+        "aggregation",
+        "paletteId",
+        "topN",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudIntegration": {
+      "title": "CloudIntegration",
+      "description": "Cloud-synced enterprise or Google Workspace integration connector metadata.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "provider": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "endpointUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["connected", "configured", "paused"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "provider",
+        "category",
+        "endpointUrl",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkspaceActivityLog": {
+      "title": "WorkspaceActivityLog",
+      "description": "Immutable owner-scoped audit log of Google Workspace sync actions.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "service": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "action": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "resourceTitle": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "status": {
+          "type": "string",
+          "enum": ["success", "error"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "service", "action", "resourceTitle", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private owner-only user account profile document containing PII."
+    },
+    "/users/{userId}/tables/{tableId}": {
+      "schema": { "$ref": "#/entities/CloudTableSummary" },
+      "description": "User-owned cloud-synced table schemas and metadata."
+    },
+    "/users/{userId}/dashboards/{dashboardId}": {
+      "schema": { "$ref": "#/entities/CloudDashboard" },
+      "description": "User-owned cloud-synced analysis dashboard configurations."
+    },
+    "/users/{userId}/integrations/{integrationId}": {
+      "schema": { "$ref": "#/entities/CloudIntegration" },
+      "description": "User-owned enterprise and Google Workspace connector records."
+    },
+    "/users/{userId}/workspaceLogs/{logId}": {
+      "schema": { "$ref": "#/entities/WorkspaceActivityLog" },
+      "description": "Immutable owner-scoped Google Workspace activity audit records."
+    }
+  }
+}

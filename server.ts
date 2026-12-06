@@ -694,14 +694,14 @@ async function startServer() {
     {
       name: 'navigate_workspace_view',
       description:
-        'Navigate the user interface to a specific DataForge Studio module (overview, analysis, profile, big-data, industries, database, ml-pipelines, ai-studio, workflows, integrations).',
+        'Navigate the user interface to a specific DataForge Studio module (overview, analysis, deep-lab, workspace, profile, big-data, industries, database, ml-pipelines, ai-studio, workflows, integrations).',
       parameters: {
         type: Type.OBJECT,
         properties: {
           section: {
             type: Type.STRING,
             description:
-              'Target section: overview, analysis, profile, big-data, industries, database, ml-pipelines, ai-studio, workflows, or integrations.',
+              'Target section: overview, analysis, deep-lab, workspace, profile, big-data, industries, database, ml-pipelines, ai-studio, workflows, or integrations.',
           },
           reason: { type: Type.STRING, description: 'Brief explanation for navigating there.' },
         },
@@ -981,6 +981,8 @@ async function startServer() {
       const ALLOWED_SECTIONS = new Set([
         'overview',
         'analysis',
+        'deep-lab',
+        'workspace',
         'profile',
         'big-data',
         'industries',
@@ -1860,6 +1862,81 @@ async function startServer() {
       );
 
       res.json({ advice: response.text ?? '' });
+    } catch (err) {
+      const { status, message } = formatGeminiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // --- Gemini AI: Deep Research & XAI Model Card Synthesizer ---
+  app.post('/api/ai/deep-lab-brief', async (req: Request, res: Response) => {
+    const { labContext, profileSummary } = req.body || {};
+    if (!labContext || typeof labContext !== 'object') {
+      res.status(400).json({ error: 'Deep lab experiment context is required.' });
+      return;
+    }
+
+    try {
+      const ai = getGeminiClient();
+      const response = await callGeminiWithRetry(() =>
+        ai.models.generateContent({
+          model: MODEL_NAME,
+          contents: [
+            'Synthesize these real computed deep learning, XAI SHAP, counterfactual, PCA, drift, and A/B hypothesis results into a structured Executive AI Model Card and User Integration Action Plan:',
+            profileSummary ? `User Profile Context:\n${JSON.stringify(profileSummary).slice(0, 2000)}` : '',
+            `Computed Experiment Artifacts:\n${JSON.stringify(labContext).slice(0, 14000)}`,
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
+          config: {
+            systemInstruction:
+              'You are a Principal AI Research Scientist and MLOps Architect. Ground every claim strictly in the provided metrics. Never fabricate numbers or columns.',
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                modelCardTitle: { type: Type.STRING },
+                executiveSummary: { type: Type.STRING },
+                architectureInsights: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                featureRecommendations: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                riskFlags: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                integrationActions: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      channel: { type: Type.STRING },
+                      triggerCondition: { type: Type.STRING },
+                      recommendedAction: { type: Type.STRING },
+                    },
+                    required: ['channel', 'triggerCondition', 'recommendedAction'],
+                  },
+                },
+              },
+              required: [
+                'modelCardTitle',
+                'executiveSummary',
+                'architectureInsights',
+                'featureRecommendations',
+                'riskFlags',
+                'integrationActions',
+              ],
+            },
+          },
+        })
+      );
+
+      const parsed = safeParseGeminiJson(response.text);
+      res.json(parsed);
     } catch (err) {
       const { status, message } = formatGeminiError(err);
       res.status(status).json({ error: message });

@@ -23,6 +23,7 @@ import type {
   WorkflowTrigger,
 } from '../types/data';
 import { generateId } from '../lib/analytics';
+import { GoogleWorkspaceActionBar, type GoogleBridgeProps } from './GoogleWorkspaceActionBar';
 
 interface WorkflowAutomationProps {
   tables: UserTable[];
@@ -35,6 +36,7 @@ interface WorkflowAutomationProps {
   onDeleteWorkflow: (id: string) => void;
   onRunWorkflow: (rule: WorkflowRule, triggeredBy: string) => Promise<void>;
   onOpenImport: () => void;
+  googleBridge?: GoogleBridgeProps;
 }
 
 const ACTION_LABELS: Record<WorkflowActionType, string> = {
@@ -63,6 +65,7 @@ export const WorkflowAutomation: React.FC<WorkflowAutomationProps> = ({
   onDeleteWorkflow,
   onRunWorkflow,
   onOpenImport,
+  googleBridge,
 }) => {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -327,6 +330,33 @@ export const WorkflowAutomation: React.FC<WorkflowAutomationProps> = ({
 
   return (
     <div className="space-y-6">
+      {googleBridge && (
+        <GoogleWorkspaceActionBar
+          bridge={googleBridge}
+          title="Workflow Automation — Google Workspace Delivery & Audit"
+          subtitle="Publish workflow run audits to Google Docs, notify channels via Gmail or Google Chat, log remediation Google Tasks, or export datasets to Sheets."
+          actions={['sheetsExport', 'docsReport', 'gmailSend', 'chatPost', 'tasksCreate', 'calendarEvent', 'firestoreSync']}
+          tableToExport={tables.find((t) => t.id === effectiveTableId) || tables[0] || null}
+          defaultTaskTitle="Review automated workflow execution logs"
+          defaultEventTitle="Automation Pipeline & Alerting Review"
+          getReportContent={() => ({
+            title: `Workflow Automation Audit Report (${workflows.length} Rules, ${logs.length} Runs)`,
+            subtitle: `Active Rules: ${workflows.filter((w) => w.enabled).length} · Recent Runs: ${logs.length}`,
+            body: [
+              `WORKFLOW AUTOMATION AUDIT REPORT`,
+              `Total Rules: ${workflows.length} (${workflows.filter((w) => w.enabled).length} enabled)`,
+              `Total Logged Runs: ${logs.length}`,
+              '',
+              'ACTIVE RULES:',
+              ...workflows.slice(0, 12).map((w) => `- ${w.name} [${w.trigger}] (${w.enabled ? 'Enabled' : 'Paused'}): ${w.actions.join(', ')}`),
+              '',
+              'RECENT RUNS:',
+              ...logs.slice(0, 10).map((l) => `- [${l.status.toUpperCase()}] ${l.workflowName} (${new Date(l.startedAt).toLocaleString()}): ${l.stepResults.map((r) => r.detail).join('; ')}`),
+            ].join('\n'),
+          })}
+          compact
+        />
+      )}
       {/* Top Filter Bar for Navigating Automated Rules & Trigger Events */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-xl">

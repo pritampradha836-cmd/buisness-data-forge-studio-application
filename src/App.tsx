@@ -17,7 +17,10 @@ import {
   UserCircle2,
   Layers,
   BarChart3,
+  Cloud,
+  BrainCircuit,
 } from 'lucide-react';
+import type { User as FirebaseUser } from 'firebase/auth';
 import type {
   ActiveSection,
   AgentBotPersonaId,
@@ -89,10 +92,18 @@ import { FloatingAgentDrawer } from './components/FloatingAgentDrawer';
 import { UserProfileHub } from './components/UserProfileHub';
 import { BigDataMLHub } from './components/BigDataMLHub';
 import { DataAnalysisDashboards } from './components/DataAnalysisDashboards';
+import { GoogleWorkspaceHub } from './components/GoogleWorkspaceHub';
+import { GoogleSignInButton } from './components/GoogleSignInButton';
+import { DeepResearchLab } from './components/DeepResearchLab';
+import type { GoogleBridgeProps } from './components/GoogleWorkspaceActionBar';
+import { googleSignIn, initAuth, logoutGoogle } from './lib/firebase';
+import { ensureUserAccountDoc, syncWorkspaceToFirestore } from './lib/firestoreSync';
 
 const NAV_ITEMS: { id: ActiveSection; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'overview', label: 'Analytics Overview', icon: LayoutDashboard },
   { id: 'analysis', label: 'Analysis & Dashboards', icon: BarChart3 },
+  { id: 'deep-lab', label: 'Deep AI & XAI Lab', icon: BrainCircuit },
+  { id: 'workspace', label: 'Google Workspace & Cloud', icon: Cloud },
   { id: 'profile', label: 'User Profile & Hub', icon: UserCircle2 },
   { id: 'big-data', label: 'Big Data & ML Systems', icon: Layers },
   { id: 'industries', label: 'Industry Solutions', icon: Building2 },
@@ -142,6 +153,13 @@ export default function App() {
   const [realTimeEvents, setRealTimeEvents] = useState<RealTimeScoreEvent[]>([]);
   const [autoDispatchEnabled, setAutoDispatchEnabled] = useState<boolean>(true);
 
+  // Firebase Auth & In-Memory Google Workspace OAuth Token State
+  const [googleUser, setGoogleUser] = useState<FirebaseUser | null>(null);
+  const [workspaceAccessToken, setWorkspaceAccessToken] = useState<string | null>(null);
+  const [googleAuthLoading, setGoogleAuthLoading] = useState<boolean>(false);
+  const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
+  const [focusXaiModelId, setFocusXaiModelId] = useState<string | null>(null);
+
   const tablesRef = useRef(tables);
   tablesRef.current = tables;
   const workflowsRef = useRef(workflows);
@@ -189,6 +207,41 @@ export default function App() {
     if (darkMode) root.classList.add('dark');
     else root.classList.remove('dark');
   }, [darkMode]);
+
+  // Subscribe to Firebase Auth & in-memory Google Workspace OAuth token state
+  useEffect(() => {
+    const unsubscribe = initAuth(({ user, accessToken }) => {
+      setGoogleUser(user);
+      setWorkspaceAccessToken(accessToken);
+    });
+    return unsubscribe;
+  }, []);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    setGoogleAuthLoading(true);
+    setGoogleAuthError(null);
+    try {
+      const result = await googleSignIn();
+      setGoogleUser(result.user);
+      setWorkspaceAccessToken(result.accessToken);
+      try {
+        await ensureUserAccountDoc(result.user);
+      } catch (firestoreErr) {
+        console.warn('Firestore user profile sync deferred:', firestoreErr);
+      }
+    } catch (err) {
+      setGoogleAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
+    } finally {
+      setGoogleAuthLoading(false);
+    }
+  }, []);
+
+  const handleGoogleSignOut = useCallback(async () => {
+    setGoogleAuthError(null);
+    await logoutGoogle();
+    setGoogleUser(null);
+    setWorkspaceAccessToken(null);
+  }, []);
 
   // Persist changes back to IndexedDB after initial hydration
   useEffect(() => {
@@ -710,6 +763,32 @@ export default function App() {
     });
     setActiveTableId(table.id);
     linkTableToActiveProfile(table.id);
+  };
+
+  const googleBridge: GoogleBridgeProps = {
+    googleUser,
+    accessToken: workspaceAccessToken,
+    authLoading: googleAuthLoading,
+    onGoogleSignIn: handleGoogleSignIn,
+    onSyncToCloud: async () => {
+      if (!googleUser) return null;
+      return syncWorkspaceToFirestore(googleUser, {
+        activeProfile,
+        tables,
+        dashboards: savedDashboards,
+        integrations: businessIntegrations,
+      });
+    },
+    onImportTable: handleCreateTable,
+    onOpenWorkspaceHub: () => setSection('workspace'),
+    onOpenDeepXai: (modelId?: string) => {
+      if (modelId) {
+        const found = models.find((m) => m.id === modelId);
+        if (found?.tableId) setActiveTableId(found.tableId);
+      }
+      setFocusXaiModelId(modelId ?? null);
+      setSection('deep-lab');
+    },
   };
 
   const handleDeleteTable = (id: string) => {
@@ -1399,7 +1478,16 @@ export default function App() {
         </nav>
 
         {/* Bottom Utility Links */}
-        <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-1">
+        <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+          <div className="flex justify-center">
+            <GoogleSignInButton
+              user={googleUser}
+              hasWorkspaceToken={Boolean(workspaceAccessToken)}
+              loading={googleAuthLoading}
+              onSignIn={() => void handleGoogleSignIn()}
+              onSignOut={() => void handleGoogleSignOut()}
+            />
+          </div>
           <button
             type="button"
             onClick={() => setBriefModalOpen(true)}
@@ -1574,6 +1662,7 @@ export default function App() {
               ingestEvents={ingestEvents}
               onOpenImport={() => setImportModalOpen(true)}
               onNavigate={setSection}
+              googleBridge={googleBridge}
             />
           )}
 
@@ -1592,6 +1681,44 @@ export default function App() {
               onOpenImport={() => setImportModalOpen(true)}
               onNavigate={setSection}
               onAskAgent={handleAskAgentWithProfile}
+              googleBridge={googleBridge}
+            />
+          )}
+
+          {section === 'deep-lab' && (
+            <DeepResearchLab
+              tables={tables}
+              activeTable={activeTable}
+              models={models}
+              activeProfile={activeProfile}
+              integrations={businessIntegrations}
+              googleUser={googleUser}
+              accessToken={workspaceAccessToken}
+              onSelectTable={setActiveTableId}
+              onSaveModel={(m) => setModels((prev) => [m, ...prev])}
+              onCreateTable={handleCreateTable}
+              onOpenImport={() => setImportModalOpen(true)}
+              onNavigate={setSection}
+              googleBridge={googleBridge}
+              focusXaiModelId={focusXaiModelId}
+            />
+          )}
+
+          {section === 'workspace' && (
+            <GoogleWorkspaceHub
+              googleUser={googleUser}
+              accessToken={workspaceAccessToken}
+              authLoading={googleAuthLoading}
+              authError={googleAuthError}
+              activeTable={activeTable}
+              tables={tables}
+              savedDashboards={savedDashboards}
+              integrations={businessIntegrations}
+              activeProfile={activeProfile}
+              onGoogleSignIn={handleGoogleSignIn}
+              onGoogleSignOut={handleGoogleSignOut}
+              onImportTable={handleCreateTable}
+              onNavigate={setSection}
             />
           )}
 
@@ -1626,6 +1753,7 @@ export default function App() {
               onOpenImportTable={() => setImportModalOpen(true)}
               onNavigate={setSection}
               onAskAgentWithProfile={handleAskAgentWithProfile}
+              googleBridge={googleBridge}
             />
           )}
 
@@ -1653,6 +1781,7 @@ export default function App() {
               onOpenImport={() => setImportModalOpen(true)}
               onNavigate={setSection}
               onAskAgent={handleAskAgentWithProfile}
+              googleBridge={googleBridge}
             />
           )}
 
@@ -1672,6 +1801,7 @@ export default function App() {
               onUpdateTable={handleUpdateTable}
               onDeleteTable={handleDeleteTable}
               onOpenImport={() => setImportModalOpen(true)}
+              googleBridge={googleBridge}
             />
           )}
 
@@ -1684,6 +1814,7 @@ export default function App() {
               onUpdateModel={(m) => setModels((prev) => prev.map((x) => (x.id === m.id ? m : x)))}
               onDeleteModel={(id) => setModels((prev) => prev.filter((x) => x.id !== id))}
               onOpenImport={() => setImportModalOpen(true)}
+              googleBridge={googleBridge}
             />
           )}
 
@@ -1708,6 +1839,7 @@ export default function App() {
               onUpdateChatSettings={handleUpdateChatSettings}
               onSendAgentChat={handleSendAgentChat}
               onApplyAgentAction={handleApplyAgentAction}
+              googleBridge={googleBridge}
             />
           )}
 
@@ -1727,6 +1859,7 @@ export default function App() {
               onDeleteWorkflow={(id) => setWorkflows((prev) => prev.filter((w) => w.id !== id))}
               onRunWorkflow={executeWorkflow}
               onOpenImport={() => setImportModalOpen(true)}
+              googleBridge={googleBridge}
             />
           )}
 
@@ -1739,6 +1872,7 @@ export default function App() {
               savedIntegrations={activeProfileIntegrations}
               activeProfileName={activeProfile?.fullName}
               onOpenProfileHub={() => setSection('profile')}
+              googleBridge={googleBridge}
             />
           )}
         </main>

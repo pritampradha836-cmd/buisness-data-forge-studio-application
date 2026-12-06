@@ -36,6 +36,9 @@ import type {
   WorkflowRule,
 } from '../types/data';
 import { computeTableAnalytics, downloadTextFile, generateId } from '../lib/analytics';
+import { convertContactsToUserTable, listGoogleContacts } from '../lib/googleWorkspaceApi';
+import { logWorkspaceActivity } from '../lib/firestoreSync';
+import { GoogleWorkspaceActionBar, type GoogleBridgeProps } from './GoogleWorkspaceActionBar';
 
 interface UserProfileHubProps {
   profiles: UserBusinessProfile[];
@@ -59,6 +62,7 @@ interface UserProfileHubProps {
   onOpenImportTable: () => void;
   onNavigate: (section: ActiveSection) => void;
   onAskAgentWithProfile: (prompt: string) => void;
+  googleBridge?: GoogleBridgeProps;
 }
 
 const INDUSTRY_OPTIONS = [
@@ -169,8 +173,11 @@ export const UserProfileHub: React.FC<UserProfileHubProps> = ({
   onOpenImportTable,
   onNavigate,
   onAskAgentWithProfile,
+  googleBridge,
 }) => {
   const [subTab, setSubTab] = useState<'profile' | 'data' | 'integrations' | 'portable'>('profile');
+  const [googleSyncBusy, setGoogleSyncBusy] = useState(false);
+  const [googleSyncMsg, setGoogleSyncMsg] = useState<string | null>(null);
   const [creatingNew, setCreatingNew] = useState(false);
   const [confirmDeleteProfile, setConfirmDeleteProfile] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -1014,8 +1021,99 @@ export const UserProfileHub: React.FC<UserProfileHubProps> = ({
     );
   }
 
+  const handleSyncFromGoogleAccount = () => {
+    if (!googleBridge?.googleUser || !activeProfile) return;
+    const gUser = googleBridge.googleUser;
+    onUpdateProfile({
+      ...activeProfile,
+      fullName: gUser.displayName || activeProfile.fullName,
+      email: gUser.email || activeProfile.email,
+      updatedAt: new Date().toISOString(),
+    });
+    setGoogleSyncMsg(`Synced profile identity from Google Account (${gUser.email || gUser.displayName}).`);
+  };
+
+  const handleImportGoogleContactsTable = async () => {
+    if (!googleBridge?.accessToken) return;
+    setGoogleSyncBusy(true);
+    setGoogleSyncMsg(null);
+    try {
+      const contacts = await listGoogleContacts(googleBridge.accessToken, 50);
+      if (contacts.length === 0) {
+        setGoogleSyncMsg('No Google Contacts were returned for this account.');
+        return;
+      }
+      const tbl = convertContactsToUserTable(contacts);
+      googleBridge.onImportTable(tbl);
+      if (googleBridge.googleUser) {
+        await logWorkspaceActivity(googleBridge.googleUser, {
+          service: 'contacts',
+          action: 'Import Google Contacts to Profile Hub',
+          resourceTitle: `${tbl.name} (${tbl.rows.length} contacts)`,
+          status: 'success',
+        }).catch(() => undefined);
+      }
+      setGoogleSyncMsg(`Imported ${tbl.rows.length} Google Contacts into table "${tbl.name}".`);
+    } catch (err) {
+      setGoogleSyncMsg(err instanceof Error ? err.message : 'Google Contacts import failed.');
+    } finally {
+      setGoogleSyncBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {googleBridge && (
+        <div className="space-y-2">
+          <GoogleWorkspaceActionBar
+            bridge={googleBridge}
+            title="Profile, Google Contacts & Firebase Cloud Sync"
+            subtitle="Sync your user profile and integrations to Firebase Cloud, publish executive briefs to Docs or Slides, or import Drive data."
+            actions={['driveImport', 'docsReport', 'slidesDeck', 'gmailSend', 'firestoreSync']}
+            tableToExport={tables[0] || null}
+            getReportContent={() => ({
+              title: `Business Profile & Integration Brief — ${activeProfile.fullName}`,
+              subtitle: `${activeProfile.roleTitle || 'Lead'} · ${activeProfile.organization || activeProfile.industry}`,
+              body: [
+                `USER PROFILE & INTEGRATIONS BRIEF`,
+                `Name: ${activeProfile.fullName}`,
+                `Email: ${activeProfile.email || googleBridge.googleUser?.email || 'Not set'}`,
+                `Organization: ${activeProfile.organization || 'Independent'} (${activeProfile.industry})`,
+                `Linked Datasets: ${tables.length} | Trained Models: ${models.length} | Automated Workflows: ${workflows.length}`,
+                `Connected Enterprise Integrations: ${integrations.filter((i) => i.enabled).length} active / ${integrations.length} total`,
+                activeProfile.bio ? `\nSummary:\n${activeProfile.bio}` : '',
+              ]
+                .filter(Boolean)
+                .join('\n'),
+            })}
+            compact
+          />
+          {googleBridge.googleUser && googleBridge.accessToken && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSyncFromGoogleAccount}
+                  className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium whitespace-nowrap"
+                >
+                  Sync Name & Email from Google Account
+                </button>
+                <button
+                  type="button"
+                  onClick={handleImportGoogleContactsTable}
+                  disabled={googleSyncBusy}
+                  className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium disabled:opacity-50 whitespace-nowrap"
+                >
+                  {googleSyncBusy ? 'Importing Contacts...' : 'Import Google Contacts Directory'}
+                </button>
+              </div>
+              {googleSyncMsg && (
+                <span className="text-emerald-700 dark:text-emerald-400">{googleSyncMsg}</span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       {/* Top User Profile Identity & Switcher Bar */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">

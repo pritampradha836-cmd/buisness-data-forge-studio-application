@@ -1,0 +1,259 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function hasParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'organization', 'roleTitle', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() <= 120
+        && isOptionalString(data, 'organization', 140)
+        && isOptionalString(data, 'roleTitle', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudTableSummary(data, userId, tableId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'source', 'rowCount', 'columnNames', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'description', 'source', 'rowCount', 'columnNames', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == tableId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && isOptionalString(data, 'description', 500)
+        && data.source in ['csv', 'json', 'manual', 'api']
+        && data.rowCount is number && data.rowCount >= 0 && data.rowCount <= 10000000
+        && data.columnNames is list && data.columnNames.size() <= 100
+        && (data.columnNames.size() == 0 || (data.columnNames[0] is string && data.columnNames[0].size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudDashboard(data, userId, dashboardId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'templateId', 'tableId', 'chartType',
+          'aggregation', 'paletteId', 'topN', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'templateId', 'tableId', 'chartType',
+          'aggregation', 'paletteId', 'topN', 'groupByColumn', 'metricColumn',
+          'secondaryMetricColumn', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == dashboardId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.templateId is string && data.templateId.size() >= 1 && data.templateId.size() <= 64
+        && data.tableId is string && data.tableId.size() <= 128
+        && data.chartType in ['bar', 'line', 'area', 'composed', 'scatter', 'pie']
+        && data.aggregation in ['sum', 'avg', 'count', 'max', 'min']
+        && data.paletteId is string && data.paletteId.size() >= 1 && data.paletteId.size() <= 40
+        && data.topN is number && data.topN >= 1 && data.topN <= 100
+        && isOptionalString(data, 'groupByColumn', 120)
+        && isOptionalString(data, 'metricColumn', 120)
+        && isOptionalString(data, 'secondaryMetricColumn', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudIntegration(data, userId, integrationId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'provider', 'category', 'endpointUrl', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'provider', 'category', 'endpointUrl', 'status', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == integrationId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.provider is string && data.provider.size() >= 1 && data.provider.size() <= 64
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 64
+        && data.endpointUrl is string && data.endpointUrl.size() <= 500
+        && data.status in ['connected', 'configured', 'paused']
+        && isOptionalString(data, 'notes', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceActivityLog(data, userId, logId) {
+      return data.keys().hasAll(['id', 'ownerId', 'service', 'action', 'resourceTitle', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'service', 'action', 'resourceTitle', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == logId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data['service'] is string && data['service'].size() >= 1 && data['service'].size() <= 40
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 120
+        && data.resourceTitle is string && data.resourceTitle.size() >= 1 && data.resourceTitle.size() <= 240
+        && data.status in ['success', 'error']
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Private User Account (Contains PII: strictly owner-only, never listable)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'organization', 'roleTitle', 'updatedAt']);
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // Cloud-Synced Tables Subcollection (Master Gate enforced)
+      match /tables/{tableId} {
+        allow get: if isValidId(userId) && isValidId(tableId) && isOwner(userId) && hasParentUser(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(tableId)
+          && isValidCloudTableSummary(incoming(), userId, tableId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(tableId)
+          && isValidCloudTableSummary(incoming(), userId, tableId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'source', 'rowCount', 'columnNames', 'updatedAt'])
+          && hasParentUser(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(tableId) && hasParentUser(userId);
+      }
+
+      // Cloud-Synced Dashboards Subcollection (Master Gate enforced)
+      match /dashboards/{dashboardId} {
+        allow get: if isValidId(userId) && isValidId(dashboardId) && isOwner(userId) && hasParentUser(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(dashboardId)
+          && isValidCloudDashboard(incoming(), userId, dashboardId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(dashboardId)
+          && isValidCloudDashboard(incoming(), userId, dashboardId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'templateId', 'tableId', 'chartType', 'aggregation',
+            'paletteId', 'topN', 'groupByColumn', 'metricColumn',
+            'secondaryMetricColumn', 'updatedAt'
+          ])
+          && hasParentUser(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(dashboardId) && hasParentUser(userId);
+      }
+
+      // Cloud-Synced Integrations Subcollection (Master Gate enforced)
+      match /integrations/{integrationId} {
+        allow get: if isValidId(userId) && isValidId(integrationId) && isOwner(userId) && hasParentUser(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(integrationId)
+          && isValidCloudIntegration(incoming(), userId, integrationId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(integrationId)
+          && isValidCloudIntegration(incoming(), userId, integrationId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'provider', 'category', 'endpointUrl', 'status', 'notes', 'updatedAt'
+          ])
+          && hasParentUser(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(integrationId) && hasParentUser(userId);
+      }
+
+      // Immutable Google Workspace Activity Logs Subcollection (Master Gate enforced)
+      match /workspaceLogs/{logId} {
+        allow get: if isValidId(userId) && isValidId(logId) && isOwner(userId) && hasParentUser(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(logId)
+          && isValidWorkspaceActivityLog(incoming(), userId, logId)
+          && incoming().createdAt == request.time
+          && hasParentUser(userId);
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(logId) && hasParentUser(userId);
+      }
+    }
+  }
+}

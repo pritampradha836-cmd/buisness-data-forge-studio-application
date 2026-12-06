@@ -466,6 +466,8 @@ export interface SavedDashboardConfig {
 export type ActiveSection =
   | 'overview'
   | 'analysis'
+  | 'deep-lab'
+  | 'workspace'
   | 'profile'
   | 'big-data'
   | 'industries'

@@ -34,6 +34,7 @@ import { buildDatasetContextForAI, computeTableAnalytics, generateId } from '../
 import { AGENT_PERSONAS, getPersonaById } from '../lib/agentPersonas';
 import type { SuggestedAutopilotTask } from '../lib/autopilotEngine';
 import { AgentMessageCard } from './AgentMessageCard';
+import { GoogleWorkspaceActionBar, type GoogleBridgeProps } from './GoogleWorkspaceActionBar';
 
 interface AgenticAIStudioProps {
   tables: UserTable[];
@@ -55,6 +56,7 @@ interface AgenticAIStudioProps {
   onUpdateChatSettings: (patch: Partial<Pick<ChatSession, 'personaId' | 'enableWebSearch' | 'thinkingDepth' | 'autoExecuteActions' | 'customPrompt'>>) => void;
   onSendAgentChat: (text: string) => void;
   onApplyAgentAction: (messageId: string, action: AgentClientAction) => void;
+  googleBridge?: GoogleBridgeProps;
 }
 
 const CONNECTED_AGENT_TOOLS = [
@@ -91,6 +93,7 @@ export const AgenticAIStudio: React.FC<AgenticAIStudioProps> = ({
   onUpdateChatSettings,
   onSendAgentChat,
   onApplyAgentAction,
+  googleBridge,
 }) => {
   const [subTab, setSubTab] = useState<'chat' | 'nlp' | 'agent'>('chat');
   const [chatInput, setChatInput] = useState('');
@@ -274,6 +277,36 @@ export const AgenticAIStudio: React.FC<AgenticAIStudioProps> = ({
 
   return (
     <div className="space-y-5">
+      {googleBridge && (
+        <GoogleWorkspaceActionBar
+          bridge={googleBridge}
+          title="Agentic AI & Autopilot — Google Workspace Delivery"
+          subtitle="Publish AI agent sessions or Autopilot reports to Google Docs or Slides, email insights via Gmail, post to Google Chat, or log follow-up Google Tasks."
+          actions={['docsReport', 'slidesDeck', 'gmailSend', 'tasksCreate', 'chatPost', 'calendarEvent', 'firestoreSync']}
+          tableToExport={activeTable}
+          defaultTaskTitle={`Act on AI Agent findings (${activeTable?.name || activeChatSession.title})`}
+          defaultEventTitle={`AI Autopilot Review: ${activeTable?.name || activeChatSession.title}`}
+          getReportContent={() => {
+            const recentMsgs = activeChatSession.messages
+              .slice(-8)
+              .map((m) => `[${m.role.toUpperCase()}] ${m.content}`)
+              .join('\n\n');
+            const autopilotSection = lastAutopilotReport
+              ? `\n\nLAST AUTOPILOT REPORT (${lastAutopilotReport.tableName}):\n${lastAutopilotReport.steps
+                  .map((s) => `- [${s.stage}] ${s.feature}: ${s.detail}`)
+                  .join('\n')}`
+              : '';
+            return {
+              title: `Agentic AI Session Brief — ${activeChatSession.title}`,
+              subtitle: `${activeChatSession.messages.length} messages · Dataset: ${activeTable?.name || 'None'} · Models: ${models.length}`,
+              body: `AGENTIC AI & AUTOPILOT TRANSCRIPT\nSession: ${activeChatSession.title}\nDataset: ${
+                activeTable?.name || 'None'
+              }\n\n${recentMsgs || 'No messages yet.'}${autopilotSection}`,
+            };
+          }}
+          compact
+        />
+      )}
       {/* Sub-navigation Tabs */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="inline-flex items-center p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">

@@ -25,6 +25,7 @@ import {
   generateId,
   type StructuredFilter,
 } from '../lib/analytics';
+import { GoogleWorkspaceActionBar, type GoogleBridgeProps } from './GoogleWorkspaceActionBar';
 
 interface DatabaseManagerProps {
   tables: UserTable[];
@@ -33,6 +34,7 @@ interface DatabaseManagerProps {
   onUpdateTable: (updated: UserTable) => void;
   onDeleteTable: (id: string) => void;
   onOpenImport: () => void;
+  googleBridge?: GoogleBridgeProps;
 }
 
 export const DatabaseManager: React.FC<DatabaseManagerProps> = ({
@@ -42,6 +44,7 @@ export const DatabaseManager: React.FC<DatabaseManagerProps> = ({
   onUpdateTable,
   onDeleteTable,
   onOpenImport,
+  googleBridge,
 }) => {
   const [subTab, setSubTab] = useState<'records' | 'heatmap' | 'schema' | 'sql'>('records');
   const [searchTerm, setSearchTerm] = useState('');
@@ -277,21 +280,31 @@ export const DatabaseManager: React.FC<DatabaseManagerProps> = ({
 
   if (tables.length === 0 || !activeTable || !analytics) {
     return (
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center">
-        <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-          Database Management System
-        </h2>
-        <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 max-w-md mx-auto leading-relaxed">
-          No user tables exist yet. Create your own relational schema or import a CSV/JSON file to inspect columns, run natural-language queries, and perform full CRUD operations.
-        </p>
-        <button
-          type="button"
-          onClick={onOpenImport}
-          className="mt-5 inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
-        >
-          <Upload className="w-3.5 h-3.5" />
-          Create or Import First Table
-        </button>
+      <div className="space-y-5">
+        {googleBridge && (
+          <GoogleWorkspaceActionBar
+            bridge={googleBridge}
+            title="Import Database Table from Google Drive or Sheets"
+            actions={['driveImport', 'firestoreSync']}
+            compact
+          />
+        )}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center">
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+            Database Management System
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 max-w-md mx-auto leading-relaxed">
+            No user tables exist yet. Create your own relational schema, import a CSV/JSON file, or pick a live Google Sheet from Drive to inspect columns, run natural-language queries, and perform full CRUD operations.
+          </p>
+          <button
+            type="button"
+            onClick={onOpenImport}
+            className="mt-5 inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Create or Import First Table
+          </button>
+        </div>
       </div>
     );
   }
@@ -398,6 +411,31 @@ export const DatabaseManager: React.FC<DatabaseManagerProps> = ({
 
   return (
     <div className="space-y-5">
+      {googleBridge && (
+        <GoogleWorkspaceActionBar
+          bridge={googleBridge}
+          title="Google Drive, Sheets & Firebase Sync"
+          subtitle="Import live sheets via Google Picker, export the active filtered grid to Google Sheets, publish SQL DDL to Docs, or sync metadata to Firebase."
+          actions={['driveImport', 'sheetsExport', 'docsReport', 'firestoreSync']}
+          tableToExport={{
+            ...activeTable,
+            rows: filteredRows,
+          }}
+          getReportContent={() => ({
+            title: `Database Schema & DDL — ${activeTable.name}`,
+            subtitle: `${activeTable.rows.length.toLocaleString()} rows · ${activeTable.columns.length} columns`,
+            body: [
+              `DATABASE SCHEMA SPECIFICATION: ${activeTable.name}`,
+              `Total Rows: ${activeTable.rows.length} (Filtered View: ${filteredRows.length})`,
+              `Completeness: ${analytics.completeness}% | Outliers: ${analytics.anomalies.length}`,
+              '',
+              'SQL DDL:',
+              sqlDdl,
+            ].join('\n'),
+          })}
+          compact
+        />
+      )}
       {/* Table Switcher & Actions Bar */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3 min-w-0">
