@@ -1,0 +1,6 @@
+{
+  "name": "DataForge Studio",
+  "description": "User-driven business database management, machine learning & deep learning pipelines, agentic AI analytics, automated workflows, and cross-platform data integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
